@@ -18,8 +18,6 @@ pub const MINUTE: Duration = Duration::from_secs(60);
 pub const HOUR: Duration = Duration::from_secs(3600);
 const FREE_LOGIN_FAILURES: u32 = 5;
 const MAX_LOGIN_DELAY: u64 = 15 * 60;
-/// Entries per table. Past it the table is emptied: an attacker with that many addresses is not
-/// held back by per-address limits anyway, and the memory stays bounded.
 const MAX_ENTRIES: usize = 100_000;
 
 #[derive(Default)]
@@ -28,8 +26,7 @@ pub struct RateLimiter {
     login_failures: Mutex<HashMap<String, Failures>>,
 }
 
-/// What a client address counts as: itself, or its /64 network for IPv6 (one customer usually
-/// has a whole /64 to pick addresses from).
+/// Normalizes client IPs (IPv6 addresses map to their `/64` prefix).
 pub fn address_key(ip: IpAddr) -> String {
     match ip {
         IpAddr::V4(v4) => v4.to_string(),
@@ -55,7 +52,6 @@ struct Failures {
 }
 
 impl RateLimiter {
-    /// Fixed window: at most `limit` calls per `period` for `scope` + `key`.
     pub fn check(&self, scope: &'static str, key: impl Into<String>, limit: u32, period: Duration) -> ApiResult<()> {
         let now = Instant::now();
         let mut windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
@@ -77,9 +73,7 @@ impl RateLimiter {
         Ok(())
     }
 
-    /// Exponential backoff after repeated failures for `key`. Logins key it by username and
-    /// client address, so failures from one address never keep someone at another address out,
-    /// and they count unknown usernames too, so the backoff does not show which ones exist.
+    /// Exponential backoff on login failures (keyed by username + client address to avoid cross-IP lockouts).
     pub fn check_login(&self, key: &str) -> ApiResult<()> {
         let failures = self.login_failures.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(f) = failures.get(key).filter(|f| f.count >= FREE_LOGIN_FAILURES) {
@@ -106,7 +100,6 @@ impl RateLimiter {
         self.login_failures.lock().unwrap_or_else(PoisonError::into_inner).remove(key);
     }
 
-    /// Drops expired windows and old failure records.
     pub fn prune(&self) {
         let now = Instant::now();
         self.windows
@@ -120,8 +113,7 @@ impl RateLimiter {
     }
 }
 
-/// The peer address, or the nearest untrusted address in `X-Forwarded-For` when the peer is a
-/// trusted proxy.
+/// Peer IP, or nearest untrusted `X-Forwarded-For` entry when behind a trusted proxy.
 pub fn client_ip(headers: &HeaderMap, peer: Option<IpAddr>, trusted: &[Cidr]) -> IpAddr {
     let peer = peer.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
     let is_trusted = |ip: IpAddr| trusted.iter().any(|net| net.contains(ip));

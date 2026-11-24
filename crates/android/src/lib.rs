@@ -1,6 +1,4 @@
-//! `memo-native` for the Android app, over JNI:
-//! `memo.app.Native.call(request: ByteArray, data: ByteArray?): ByteArray`.
-//! Only byte arrays cross, so strings never go through JNI's modified UTF-8.
+//! JNI entry point for Android (`memo.app.Native.call`), passing byte arrays to avoid modified UTF-8.
 
 use jni_sys::{JNIEnv, jbyte, jbyteArray, jclass, jsize};
 
@@ -21,7 +19,6 @@ pub unsafe extern "system" fn Java_memo_app_Native_call(
     }
 }
 
-/// `None` for a null array.
 unsafe fn read(env: *mut JNIEnv, array: jbyteArray) -> Option<Vec<u8>> {
     if array.is_null() {
         return None;
@@ -35,7 +32,7 @@ unsafe fn read(env: *mut JNIEnv, array: jbyteArray) -> Option<Vec<u8>> {
     }
 }
 
-/// Null if the JVM is out of memory; it then has an `OutOfMemoryError` pending.
+/// Null on JVM `OutOfMemoryError`.
 unsafe fn write(env: *mut JNIEnv, bytes: &[u8]) -> jbyteArray {
     unsafe {
         let functions = &**env;

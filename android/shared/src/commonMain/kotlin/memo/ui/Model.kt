@@ -1,7 +1,6 @@
 package memo.ui
 
-// The read models from `memo_core::sync::view` and the API types the UI sees. Mirrors
-// web/src/lib/types.ts.
+// Read models (`memo_core::sync::view`) and UI types; mirrors `web/src/lib/types.ts`.
 
 data class MemoSummary(
     val id: String,

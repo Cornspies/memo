@@ -211,7 +211,7 @@ fun ListScreen(app: AppState) {
                         when {
                             filter.narrowed && !filter.archived -> "No memos match."
                             filter.archived -> "Nothing archived."
-                            else -> "No memos yet. Tap + to write one."
+                            else -> "No memos yet."
                         },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(24.dp),
@@ -221,7 +221,7 @@ fun ListScreen(app: AppState) {
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // The timeline: pinned memos, then one group per day of the last change.
+                        // Timeline: pinned memos, then day groups.
                         var group: Long? = null
                         list.forEachIndexed { i, memo ->
                             val key = if (memo.pinned) -1L else platform.dayStart(memo.updatedAt)
@@ -278,7 +278,7 @@ fun SyncLine(app: AppState) {
     val text =
         when {
             s.syncing -> "Syncing…"
-            s.error != null -> if (s.unsynced) "Offline: changes are kept here" else "Offline"
+            s.error != null -> if (s.unsynced) "Offline (unsynced changes)" else "Offline"
             s.unsynced -> "Changes not synced yet"
             s.last != null -> "Synced ${tick.let { app.platform.relative(s.last!!) }}"
             else -> "Not synced yet"

@@ -1,5 +1,4 @@
-//! Plain-text views of a memo body: title, preview, tags, what it contains, and references to
-//! images and other memos. Every client uses these, so lists and filters look the same everywhere.
+//! Plain-text extraction (title, preview, tags, links, statistics) shared across clients.
 
 use std::collections::BTreeSet;
 
@@ -12,12 +11,10 @@ const PREVIEW_CHARS: usize = 200;
 pub(crate) const ATTACHMENT_SCHEME: &str = "attachment:";
 pub(crate) const MEMO_SCHEME: &str = "memo:";
 
-/// The first line with text, without Markdown markers.
 pub fn title(body: &str) -> String {
     content_lines(body).next().map(|line| truncate(&line, TITLE_CHARS)).unwrap_or_default()
 }
 
-/// The text after the title, on one line.
 pub fn preview(body: &str) -> String {
     let mut preview = String::new();
     for line in content_lines(body).skip(1) {
@@ -51,7 +48,6 @@ fn content_lines(body: &str) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-/// Drops block markers (headings, lists, quotes, task boxes), images and inline emphasis.
 fn strip_markers(line: &str) -> String {
     let mut rest = line.trim();
     loop {
@@ -100,7 +96,6 @@ fn strip_markers(line: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `[label](…)` at the start of `s`: the label and the length of the whole construct.
 fn bracketed(s: &str) -> Option<(&str, usize)> {
     let close = s.find("](")?;
     if s[1..close].contains(['[', ']']) {
@@ -117,9 +112,7 @@ fn truncate(text: &str, max: usize) -> String {
     }
 }
 
-/// Lowercased tags, sorted and without duplicates. A tag is `#` followed by letters, digits, `_`,
-/// `-` or `/`, with at least one character that is not a digit. The `#` must start a line or follow
-/// whitespace or `(`. Tags in code spans and fenced code blocks do not count.
+/// Lowercased, deduplicated, sorted tags (`#name`), ignoring code spans and fenced blocks.
 pub fn tags(body: &str) -> Vec<String> {
     let mut tags = BTreeSet::new();
     let mut fence: Option<Fence> = None;
@@ -143,8 +136,7 @@ pub fn tags(body: &str) -> Vec<String> {
     tags.into_iter().collect()
 }
 
-/// Byte ranges of the tags in `text`, each including its `#`. `at_boundary` says whether the text
-/// starts where a tag may start (the renderer passes text in pieces).
+/// Byte ranges of tags in `text` (including `#`); `at_boundary` allows a tag at byte 0.
 pub fn find_tags(text: &str, at_boundary: bool) -> Vec<std::ops::Range<usize>> {
     let mut found = Vec::new();
     let mut previous: Option<char> = None;
@@ -180,7 +172,6 @@ fn is_tag_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
 }
 
-/// The parts of a line outside `` `code` `` spans.
 fn outside_code_spans(line: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut rest = line;
@@ -207,7 +198,6 @@ struct Fence {
 }
 
 impl Fence {
-    /// A fence line: up to 3 spaces, then at least 3 backticks or tildes.
     fn parse(line: &str) -> Option<Self> {
         let indent = line.len() - line.trim_start_matches(' ').len();
         if indent > 3 {
@@ -224,7 +214,6 @@ impl Fence {
     }
 }
 
-/// Attachment ids the body refers to as `attachment:<id>`.
 pub fn referenced_attachments(body: &str) -> BTreeSet<Uuid> {
     body.match_indices(ATTACHMENT_SCHEME)
         .filter_map(|(i, _)| body.get(i + ATTACHMENT_SCHEME.len()..i + ATTACHMENT_SCHEME.len() + 36))
@@ -232,7 +221,6 @@ pub fn referenced_attachments(body: &str) -> BTreeSet<Uuid> {
         .collect()
 }
 
-/// Memos the body links to: `memo:<id>` as a link target, `(memo:<id>)` or `<memo:<id>>`.
 pub fn linked_memos(body: &str) -> BTreeSet<Uuid> {
     body.match_indices(MEMO_SCHEME)
         .filter(|&(i, _)| body[..i].ends_with(['(', '<']))
@@ -241,16 +229,12 @@ pub fn linked_memos(body: &str) -> BTreeSet<Uuid> {
         .collect()
 }
 
-/// What a body contains, for the quick filters and the statistics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Contents {
     pub open_tasks: usize,
     pub done_tasks: usize,
-    /// A web or `mailto:` address, or a link to a memo, outside code.
     pub links: bool,
-    /// A fenced code block or a code span.
     pub code: bool,
-    /// Whitespace-separated words with at least one letter or digit.
     pub words: usize,
 }
 
@@ -284,7 +268,6 @@ pub fn contents(body: &str) -> Contents {
     contents
 }
 
-/// Whether the line is a task list item, and if so whether it is checked.
 fn task_box(line: &str) -> Option<bool> {
     let mut rest = line.trim_start();
     while let Some(r) = rest.strip_prefix('>') {
@@ -317,8 +300,7 @@ fn has_link(text: &str) -> bool {
     ["http://", "https://", "mailto:"].iter().any(|scheme| lower.contains(scheme)) || !linked_memos(text).is_empty()
 }
 
-/// Flips the task box (`[ ]` or `[x]`) at byte `offset`, as `memo_core::render` reports it. `None`
-/// if there is no box there (the body changed since it was rendered).
+/// Toggles `[ ]` / `[x]` at byte `offset`; returns `None` if the body changed.
 pub fn toggle_task(body: &str, offset: usize) -> Option<String> {
     let marker = body.get(offset..offset + 3)?;
     let replacement = match marker {
@@ -330,8 +312,7 @@ pub fn toggle_task(body: &str, offset: usize) -> Option<String> {
 }
 
 impl MemoPayload {
-    /// Drops attachments the body no longer refers to. Clients call this when the editor closes,
-    /// not on every keystroke, so cutting and pasting an image line does not delete the image.
+    /// Drops attachments not referenced in `body`. Called on editor close rather than every keystroke.
     pub fn prune_attachments(&mut self) {
         let referenced = referenced_attachments(&self.body);
         self.attachments.retain(|a| referenced.contains(&a.id));

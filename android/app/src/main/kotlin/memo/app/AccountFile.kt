@@ -12,9 +12,8 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
 /**
- * The signed-in account: server, username, device token and the keys that unlock without the
- * password (`docs/crypto.md#account-flows`). Encrypted with an AES key that never leaves the
- * Android Keystore, in no-backup storage.
+ * Signed-in account credentials stored in `noBackupFilesDir`, encrypted by Android Keystore
+ * (`docs/crypto.md#account-flows`).
  */
 data class Account(
     val server: String,

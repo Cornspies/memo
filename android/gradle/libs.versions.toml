@@ -1,5 +1,4 @@
-# Exact versions only, none published less than two weeks before it was added or bumped
-# (`scripts/maven-ages.py` checks the lockfiles).
+# Pinned exact versions (verified by scripts/maven-ages.py).
 [versions]
 agp = "9.5.0"
 kotlin = "2.4.21"

@@ -5,11 +5,11 @@ export default defineConfig({
   plugins: [svelte()],
   build: {
     target: "es2022",
-    // The server's CSP allows no inline scripts, styles or data: URLs.
+    // Disabled to comply with the server CSP.
     modulePreload: { polyfill: false },
     assetsInlineLimit: 0,
   },
   worker: { format: "es" },
-  // `npm run dev` talks to a local memo-server (public_url = "http://localhost:5173").
+  // Proxy /api to local memo-server during dev.
   server: { proxy: { "/api": "http://127.0.0.1:8080" } },
 });

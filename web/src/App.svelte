@@ -6,7 +6,7 @@
   import Unlock from "./components/Unlock.svelte";
   import { app, backend, loadSession } from "./lib/state.svelte";
 
-  /** Set after register or recover, until the user confirms they saved it. */
+  /** Set after register or recover until recovery key is confirmed. */
   let recoveryKey = $state<string | null>(null);
 
   loadSession();
@@ -28,7 +28,7 @@
 {:else if app.session.state === "offline"}
   <div class="center">
     <div>
-      <p>The server cannot be reached.</p>
+      <p>Cannot reach the server.</p>
       <button class="primary" onclick={loadSession}>Try again</button>
     </div>
   </div>

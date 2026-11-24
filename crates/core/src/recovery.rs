@@ -1,5 +1,4 @@
-//! The recovery key: 32 random bytes, shown once, the only way back into an account after a
-//! forgotten password. See `docs/crypto.md#recovery-key`.
+//! Account recovery key encoding and parsing (`docs/crypto.md#recovery-key`).
 
 use std::fmt;
 
@@ -28,7 +27,7 @@ impl RecoveryKey {
         Self(random_array(rng))
     }
 
-    /// 56 Crockford Base32 characters in 14 groups of 4, e.g. `7K2M-…`.
+    /// 56 Crockford Base32 characters in 14 groups of 4.
     pub fn to_display(&self) -> Zeroizing<String> {
         let mut raw = Zeroizing::new(Vec::with_capacity(32 + CHECKSUM_LEN));
         raw.extend_from_slice(&self.0);
@@ -42,7 +41,7 @@ impl RecoveryKey {
         Zeroizing::new(groups.join("-"))
     }
 
-    /// Accepts what [`Self::to_display`] produces, case-insensitively, with any spacing.
+    /// Case-insensitive parse ignoring whitespace and hyphens.
     pub fn parse(input: &str) -> Result<Self> {
         let raw = Zeroizing::new(encoding::crockford_decode(input).ok_or(Error::RecoveryKeyInvalid)?);
         if raw.len() != 32 + CHECKSUM_LEN {

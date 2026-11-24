@@ -1,6 +1,4 @@
-//! Account flows: registration, unlock after login, password change and recovery.
-//! See `docs/crypto.md#account-flows`. Networking is the caller's job; these functions only
-//! produce and consume the values the API sends.
+//! Account flows: registration, unlock, password change, and recovery (`docs/crypto.md#account-flows`).
 
 use rand_core::CryptoRng;
 use uuid::Uuid;
@@ -16,8 +14,6 @@ use crate::{
     recovery::RecoveryKey,
 };
 
-/// The keys of a logged-in user. Native clients store `account_key` and the private key in the
-/// OS keystore and rebuild this with [`UnlockedAccount::from_parts`].
 #[derive(Clone, Debug)]
 pub struct UnlockedAccount {
     pub user_id: Uuid,
@@ -25,7 +21,6 @@ pub struct UnlockedAccount {
     pub keypair: UserKeyPair,
 }
 
-/// Everything `POST /auth/register` needs, plus what stays on the device.
 #[derive(Debug)]
 pub struct Registration {
     pub user_id: Uuid,
@@ -37,14 +32,11 @@ pub struct Registration {
     pub enc_account_key: Vec<u8>,
     pub enc_account_key_recovery: Vec<u8>,
     pub enc_private_key: Vec<u8>,
-    /// Version 1, empty.
     pub vault: Vec<u8>,
-    /// Show once; never send.
     pub recovery_key: RecoveryKey,
     pub account: UnlockedAccount,
 }
 
-/// Body of `POST /auth/password` (and the password half of `/auth/recover/complete`).
 #[derive(Debug)]
 pub struct PasswordChange {
     pub kdf_salt: Salt,
@@ -53,16 +45,13 @@ pub struct PasswordChange {
     pub enc_account_key: Vec<u8>,
 }
 
-/// The recovery half of `/auth/recover/complete`.
 #[derive(Debug)]
 pub struct RecoveryRotation {
-    /// Show once; never send.
     pub recovery_key: RecoveryKey,
     pub recovery_auth_key: RecoveryAuthKey,
     pub enc_account_key_recovery: Vec<u8>,
 }
 
-/// Creates a new account. Enforces the password policy.
 pub fn register(password: &str) -> Result<Registration> {
     register_with_rng(password, Uuid::now_v7(), KdfParams::DEFAULT, &mut os_rng())
 }
@@ -104,8 +93,6 @@ pub(crate) fn register_with_rng(
     })
 }
 
-/// After `POST /auth/login`: decrypts the account key with the password-derived master key,
-/// then the private key, and checks it against the public key the server returned.
 pub fn unlock(
     user_id: Uuid,
     master_key: &MasterKey,
@@ -117,7 +104,6 @@ pub fn unlock(
     unlock_with_account_key(user_id, account_key, public_key, enc_private_key)
 }
 
-/// After `POST /auth/recover`: recovers the account key with the recovery key.
 pub fn recover_account_key(
     user_id: Uuid,
     recovery_key: &RecoveryKey,
@@ -147,18 +133,15 @@ fn open_key(wrapping_key: &[u8; 32], purpose: Purpose, ciphertext: &[u8]) -> Res
 }
 
 impl UnlockedAccount {
-    /// Rebuilds keys from the OS keystore. The public key is recomputed from the private key.
     pub fn from_parts(user_id: Uuid, account_key: AccountKey, private_key: &[u8]) -> Result<Self> {
         Ok(Self { user_id, account_key, keypair: UserKeyPair::from_secret_bytes(private_key)? })
     }
 
-    /// New salt, new password: only the account key gets re-wrapped. Enforces the password policy.
     pub fn change_password(&self, new_password: &str) -> Result<PasswordChange> {
         kdf::check_password_policy(new_password)?;
         self.password_material(new_password, KdfParams::DEFAULT, &mut os_rng())
     }
 
-    /// Generates a replacement recovery key (after a recovery, or on request).
     pub fn new_recovery_key(&self) -> RecoveryRotation {
         self.recovery_material(&mut os_rng())
     }

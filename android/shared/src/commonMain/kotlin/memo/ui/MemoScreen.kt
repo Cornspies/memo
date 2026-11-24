@@ -51,13 +51,12 @@ import kotlinx.coroutines.launch
 
 private const val SAVE_DELAY = 400L
 
-/** The editor's state. Lives as long as the screen; `finish` runs from the app scope on close. */
+/** Editor state scoped to the screen; `finish` runs on [AppState.scope] when closed. */
 private class Editor(val app: AppState, val id: String) {
     var memo by mutableStateOf<MemoDetail?>(null)
     var missing by mutableStateOf(false)
     var editing by mutableStateOf(false)
     var text by mutableStateOf(TextFieldValue(""))
-    /** The body last saved or loaded. */
     var saved = ""
     var saveJob: Job? = null
 
@@ -70,7 +69,7 @@ private class Editor(val app: AppState, val id: String) {
                 if (e.code == "not_found") missing = true else app.error(e)
                 return
             }
-        // A sync may have merged another device's edit into the text being edited.
+        // Sync may have merged a remote edit into the open draft.
         if (!editing || next.body != saved) adopt(next.body)
         memo = next
         missing = false
@@ -104,14 +103,14 @@ private class Editor(val app: AppState, val id: String) {
         } catch (e: BackendException) {
             if (e.code == "in_conflict") {
                 editing = false
-                app.notify(Notice(Tone.Warning, "This memo was changed elsewhere at the same time. Choose what to keep."))
+                app.notify(Notice(Tone.Warning, "This memo was edited elsewhere. Resolve the conflict first."))
             } else {
                 app.error(e)
             }
         }
     }
 
-    /** Leaves edit mode: saves, drops unused images, and discards a new memo left empty. */
+    /** Exits edit mode, saves, prunes unused images, and discards empty new memos. */
     suspend fun finish(stay: Boolean) {
         editing = false
         save(prune = true)
@@ -138,7 +137,7 @@ private class Editor(val app: AppState, val id: String) {
         changed(TextFieldValue(body, TextRange(start + prefix.length + snippet.length)))
     }
 
-    /** Inserts a link to `target` at the cursor, as `[title](memo:<id>)`. */
+    /** Inserts `[title](memo:<id>)` at the cursor. */
     fun link(target: MemoSummary) {
         val label = target.title.ifEmpty { "Untitled" }.replace(Regex("[\\\\\\[\\]]")) { "\\${it.value}" }
         val snippet = "[$label](memo:${target.id})"
@@ -211,7 +210,7 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
             when {
-                editor.missing -> Message("This memo was deleted, or you no longer have access to it.")
+                editor.missing -> Message("Memo not found.")
                 memo == null -> {}
                 editor.editing ->
                     BasicTextField(
@@ -239,7 +238,7 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
                                     null
                                 }
                             if (memo.body.isBlank()) {
-                                Message(if (writable) "Empty. Tap the pencil to write." else "Empty.")
+                                Message("Empty memo.")
                             }
                             Markdown(RenderContext(app, id, memo.attachments, toggle), memo.body)
                         }
@@ -273,7 +272,7 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
             AlertDialog(
                 onDismissRequest = { dialog = null },
                 title = { Text("Delete this memo?") },
-                text = { Text(if (memo?.summary?.shared == true) "It is deleted for everyone it is shared with." else "It is deleted on all your devices.") },
+                text = { Text(if (memo?.summary?.shared == true) "Delete for everyone it is shared with?" else "Delete on all your devices?") },
                 confirmButton = {
                     TextButton({
                         dialog = null
@@ -290,7 +289,7 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
             AlertDialog(
                 onDismissRequest = { dialog = null },
                 title = { Text("Leave this memo?") },
-                text = { Text("It disappears from your devices. The owner can share it with you again.") },
+                text = { Text("Remove this shared memo from your devices?") },
                 confirmButton = {
                     TextButton({
                         dialog = null
@@ -396,17 +395,17 @@ private fun Notice(text: String, warn: Boolean = true) {
 private fun Notices(app: AppState, memo: MemoDetail) {
     val s = memo.summary
     when (s.undecoded) {
-        "missing_key" -> Notice("A newer version is waiting for its key. It appears after the next sync.", warn = false)
-        "undecryptable" -> Notice("The newest version on the server cannot be decrypted. This is the last good copy.")
-        "newer_format" -> Notice("Saved by a newer app version: read-only here. Update the app to edit it.")
+        "missing_key" -> Notice("Waiting for memo key. Try syncing again.", warn = false)
+        "undecryptable" -> Notice("Cannot decrypt this memo.")
+        "newer_format" -> Notice("Saved by a newer version of memo. Read-only here.")
     }
     when (s.pushError) {
-        "forbidden" -> Notice("You can no longer edit this memo. Your changes are kept on this device; save them as a private copy.")
-        "invalid" -> Notice("The server refused this version. Edit the memo to try again.")
-        "quota_exceeded" -> Notice("Your storage quota is full. This change stays on this device until you free up space.")
+        "forbidden" -> Notice("You no longer have edit access. Save your changes as a copy.")
+        "invalid" -> Notice("Server rejected this change. Edit the memo to retry.")
+        "quota_exceeded" -> Notice("Storage quota full. Changes are saved locally only.")
     }
     if (!s.writable && s.pushError == null && s.undecoded == null && !memo.own) {
-        Notice("Shared with you to read.", warn = false)
+        Notice("Read-only.", warn = false)
     }
 }
 
@@ -448,10 +447,7 @@ private fun ConflictView(app: AppState, memo: MemoDetail) {
         }
     }
 
-    Notice(
-        "This memo was changed on this device and elsewhere at the same time, in the same place. Nothing is " +
-            "lost: choose which version to keep, or combine them.",
-    )
+    Notice("Conflicting edits to this memo. Choose a version to keep or merge them.")
     if (merging) {
         OutlinedTextField(
             merged,
@@ -460,7 +456,7 @@ private fun ConflictView(app: AppState, memo: MemoDetail) {
             modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ resolve(merged) }, enabled = !busy) { Text("Save combined version") }
+            Button({ resolve(merged) }, enabled = !busy) { Text("Save merged") }
             OutlinedButton({ merging = false }) { Text("Back") }
         }
         return
@@ -476,5 +472,5 @@ private fun ConflictView(app: AppState, memo: MemoDetail) {
     OutlinedButton({
         merged = "${memo.body.trimEnd()}\n\n---\n\n${theirs.body.trimStart()}"
         merging = true
-    }) { Text("Combine both by hand") }
+    }) { Text("Merge manually") }
 }

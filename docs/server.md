@@ -1,8 +1,6 @@
 # Server
 
-`memo-server` is a single binary: axum + SQLite, with the built web app (`web/dist`) embedded by its build script. It
-never decrypts anything. Its jobs are authentication, access control, ordering, storage, quotas and
-rate limits.
+`memo-server` is a single binary (axum + SQLite) with the built web app (`web/dist`) embedded at compile time. It stores ciphertext without decrypting and handles authentication, access control, ordering, quotas, and rate limits.
 
 ## Database (SQLite)
 
@@ -168,10 +166,7 @@ bytes.
   tmp/
 ```
 
-The server creates `<data_dir>` with mode `0700` and `memo.db` with `0600`: the database holds the
-sharing metadata and what an offline password guess needs (`auth_hash`, `enc_account_key`). Files
-that already exist keep their mode; tighten an older installation by hand
-(`chmod 700 <data_dir>; chmod 600 <data_dir>/memo.db*`).
+The server creates `<data_dir>` with mode `0700` and `memo.db` with `0600`, since the database contains sharing metadata and password hashes (`auth_hash`, `enc_account_key`). Existing files keep their permissions (`chmod 700 <data_dir>; chmod 600 <data_dir>/memo.db*` if needed).
 
 `secret` is used to derive fake prelogin salts. Blob uploads are streamed to `tmp/` while SHA-256 is
 computed. The file is then fsynced, renamed into `blobs/`, and only then is the database row
@@ -255,7 +250,7 @@ memo-server gc
 ```
 
 Setting up a new server: run `memo-server invite create --role admin` and register with that code.
-v1 has no admin web UI. The `admin` role is reserved for one later.
+There is no admin web UI; the admin role is reserved.
 
 An admin **cannot** reset passwords or read memos. The recovery key is the only way back into an account.
 
@@ -263,17 +258,13 @@ An admin **cannot** reset passwords or read memos. The recovery key is the only 
 
 `memo-server backup <dir>` writes a consistent database snapshot (`VACUUM INTO`, mode `0600`), copies
 `secret`, and hard-links or copies `blobs/`. All memo content and blobs are ciphertext, so backups can be stored
-off-site without encrypting them again (metadata is still visible, see the threat model).
+off-site without additional encryption (metadata remains visible; see [threat-model.md](threat-model.md)).
 
-`memo-server restore <dir>` puts a backup in place and **generates a new `epoch`**, so every client
-runs a reset sync and pushes back any data that is newer than the backup (see
-[sync.md](sync.md#reset)). Always restore with this command rather than by copying files.
+`memo-server restore <dir>` puts a backup in place and **generates a new `epoch`**, so clients run a reset sync and re-push data newer than the backup ([sync.md](sync.md#reset)). Always use this command to restore rather than copying files manually.
 
 ## Deployment
 
-The server listens on localhost behind your reverse proxy. The proxy's body size limit must allow the
-largest attachment. The server does not compress its responses, so let the proxy do it: the web
-app's WebAssembly shrinks from 3.5 MB to about 1.4 MB with gzip.
+Run the server on localhost behind a reverse proxy. Ensure the proxy's body size limit allows the largest attachment and enable compression (the web app's WebAssembly shrinks from 3.5 MB to about 1.4 MB with gzip).
 
 Caddy:
 ```
@@ -295,7 +286,7 @@ location / {
     proxy_pass http://127.0.0.1:8080;
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header Host $host;
-    proxy_buffering off;          # needed for the later SSE endpoint
+    proxy_buffering off;
 }
 ```
 

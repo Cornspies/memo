@@ -11,8 +11,7 @@ use crate::{
     payload::{self, MemoPayload, VaultPayload},
 };
 
-/// Where a memo ciphertext belongs. `version` is the version this ciphertext *is* (for an edit:
-/// `base_version + 1`), so the server cannot present it as any other version.
+/// AAD context for a memo ciphertext (`version` is `base_version + 1` on edits).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoContext {
     pub memo_id: Uuid,
@@ -71,7 +70,6 @@ pub fn open_attachment(
     envelope::open(key.as_bytes(), Purpose::Attachment { attachment_id, kind }, ciphertext)
 }
 
-/// `version` is the version this ciphertext is: 1 at registration, `base_version + 1` after.
 pub fn seal_vault(key: &AccountKey, user_id: Uuid, version: u64, vault: &VaultPayload) -> Result<Vec<u8>> {
     seal_vault_with_rng(key, user_id, version, vault, &mut os_rng())
 }

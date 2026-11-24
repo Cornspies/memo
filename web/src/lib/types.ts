@@ -1,6 +1,5 @@
-// The read models from `memo_core::sync::view` and the API types the UI sees, plus the `Backend`
-// the UI talks to. The browser's backend runs memo-core (WASM) in a worker (`backend.ts`); the
-// desktop app's runs it natively behind Tauri IPC (`native.ts`).
+// Read models (`memo_core::sync::view`), API types, and `Backend` interface
+// implemented by the web worker (`backend.ts`) and desktop IPC (`native.ts`).
 
 export type Permission = "read" | "write";
 export type UndecodedReason = "missing_key" | "undecryptable" | "newer_format";

@@ -9,9 +9,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import memo.ui.BackendException
 
-// Images before encryption (`docs/crypto.md#attachments`), as web/src/lib/images.ts does them:
-// memo-core checks the type and strips metadata; Android applies EXIF rotation, downscales,
-// converts HEIC and makes thumbnails.
+// Image prep before encryption (`docs/crypto.md#attachments`): `memo-core` validates types and
+// strips metadata; Android rotates, downscales, converts HEIC, and builds thumbnails.
 
 private const val THUMB_SIDE = 512
 /** Below this, the original doubles as its own thumbnail. */

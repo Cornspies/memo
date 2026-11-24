@@ -1,7 +1,5 @@
 #!/bin/sh
-# Builds libmemo.so (crates/android) into app/src/main/jniLibs for arm64 phones and the x86_64
-# emulator. Needs the NDK (ANDROID_NDK_HOME, default: the version below in ~/Android/Sdk) and
-# `rustup target add aarch64-linux-android x86_64-linux-android`.
+# Builds libmemo.so into app/src/main/jniLibs for arm64-v8a and x86_64.
 set -eu
 cd "$(dirname "$0")"
 NDK=${ANDROID_NDK_HOME:-$HOME/Android/Sdk/ndk/27.3.13750724}

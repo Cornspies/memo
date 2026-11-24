@@ -1,4 +1,4 @@
-# HTTP API — v1
+# HTTP API (v1)
 
 Base path: `/api/v1`. TLS is terminated by the reverse proxy. The server only binds to localhost or a
 private interface.
@@ -21,7 +21,7 @@ private interface.
 | 401 | `invalid_credentials` | Wrong username/`auth_key`/`recovery_auth_key` |
 | 403 | `forbidden` | A member, but not allowed (not the owner, or read-only) |
 | 403 | `invite_invalid` | Unknown, expired or used invite code |
-| 404 | `not_found` | Unknown resource **or one the caller may not see**. Never distinguishes the two |
+| 404 | `not_found` | Unknown resource **or one the caller may not see** (does not distinguish the two) |
 | 409 | `conflict` | Version mismatch, duplicate username, blob exists with different content |
 | 413 | `too_large` | Body over the limit |
 | 422 | `quota_exceeded` | Storage quota would be exceeded |
@@ -227,16 +227,9 @@ Attachments are deleted with the `attachment.delete` sync op.
 | `/auth/recover*` | 5/hour per IP |
 | everything else | 600/min per user |
 
-The login backoff counts per username **and** client address, so failures from one address never
-keep someone at another address out. Unknown usernames are counted the same way, so the answer does
-not show which usernames exist. Checking the current `auth_key` (`/auth/password`, `DELETE /me`)
-backs off per account.
+The login backoff counts per username **and** client address, so failures from one address do not
+lock out other addresses. Unknown usernames are counted the same way to avoid leaking valid
+usernames. Checking the current `auth_key` (`/auth/password`, `DELETE /me`) backs off per account.
 
 The client IP is taken from `X-Forwarded-For` **only** if the connection comes from a configured
 trusted proxy address. An IPv6 client counts as its /64 network.
-
-## Later (not in v1)
-
-- `GET /events`: SSE stream of `{"seq": n}` for instant sync.
-- Public read-only share links.
-- `Range` requests for large attachments.

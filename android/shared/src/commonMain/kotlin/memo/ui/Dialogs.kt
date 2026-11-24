@@ -37,7 +37,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 
-/** A titled dialog that scrolls and leaves room for the keyboard. */
+/** Scrollable titled dialog that adjusts for the keyboard. */
 @Composable
 fun Sheet(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
@@ -113,7 +113,7 @@ fun ShareDialog(app: AppState, memo: MemoDetail, onClose: () -> Unit) {
         val v = verifying
         val r = removing
         if (v != null) {
-            Text("Ask ${v.username} to open Settings and read you their key fingerprint, in person or over a channel you trust. It must match:")
+            Text("Compare this fingerprint with ${v.username}'s in Settings:")
             Text(v.fingerprint, fontFamily = FontFamily.Monospace)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({
@@ -121,13 +121,13 @@ fun ShareDialog(app: AppState, memo: MemoDetail, onClose: () -> Unit) {
                         app.backend.verifyContact(v.userId)
                         verifying = null
                     }
-                }, enabled = !busy) { Text("It matches") }
+                }, enabled = !busy) { Text("Verify") }
                 TextButton({ verifying = null }) { Text("Cancel") }
             }
             return@Sheet
         }
         if (r != null) {
-            Text("Remove ${r.username}? They keep what they already saw, but not later changes.")
+            Text("Remove ${r.username}? They won't receive future updates.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({
                     run {
@@ -168,18 +168,14 @@ fun ShareDialog(app: AppState, memo: MemoDetail, onClose: () -> Unit) {
                 }
                 if (member.trust == "changed") {
                     Small(
-                        "The server now presents a different key for ${member.username} than the one you saw before. " +
-                            "This can mean an attack. Memos are only encrypted to the key you saw first. Ask them " +
-                            "whether they reset their account.",
+                        "Key changed for ${member.username}. Verify their fingerprint before trusting new updates.",
                         muted = false,
                     )
                 }
                 if (member.unconfirmed) {
                     Small(
-                        "The server lists ${member.username} as a member, but your account has no record of sharing " +
-                            "this memo with them. If you just shared it on another device, sync that device and this " +
-                            "one. Otherwise remove them: they have not been given a key by you, and removing them " +
-                            "makes a new one.",
+                        "${member.username} is listed by the server, but wasn't added by your account. Sync your " +
+                            "other devices or remove them to rotate the memo key.",
                         muted = false,
                     )
                 }
@@ -200,7 +196,7 @@ fun ShareDialog(app: AppState, memo: MemoDetail, onClose: () -> Unit) {
                 )
                 Button({
                     found = null
-                    run(mapOf("not_found" to "There is no user with this name.")) { found = app.backend.lookupUser(username) }
+                    run(mapOf("not_found" to "User not found.")) { found = app.backend.lookupUser(username) }
                 }, enabled = !busy && username.isNotBlank()) { Text("Find") }
             }
             found?.let { user ->
@@ -209,22 +205,18 @@ fun ShareDialog(app: AppState, memo: MemoDetail, onClose: () -> Unit) {
                     TrustBadge(user.trust)
                 }
                 when {
-                    user.trust == "me" -> Small("That is you.")
+                    user.trust == "me" -> Small("That's you.")
                     memo.members.any { it.userId == user.userId } -> Small("Already a member.")
                     user.trust == "changed" ->
                         Small(
-                            "The server presents a different key for ${user.username} than the one you saw before. " +
-                                "Sharing is blocked until you check with them.",
+                            "Key changed for ${user.username}. Sharing is blocked.",
                             muted = false,
                         )
                     else -> {
                         Small("Key fingerprint:", muted = false)
                         Text(user.fingerprint, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                         if (user.trust == "not_pinned") {
-                            Small(
-                                "First time you share with them: this key will be remembered. Compare the fingerprint " +
-                                    "with them to be sure it is theirs.",
-                            )
+                            Small("First contact; this key will be pinned. Verify the fingerprint with them.")
                         }
                         PermissionChoice(permission) { permission = it }
                         Button({
@@ -270,7 +262,7 @@ fun HistoryDialog(app: AppState, memo: MemoDetail, onClose: () -> Unit) {
         try {
             body = app.backend.revision(memo.id, s.version)
         } catch (e: BackendException) {
-            error = errorText(e, mapOf("decrypt" to "This version cannot be decrypted on this device."))
+            error = errorText(e, mapOf("decrypt" to "Cannot decrypt this version."))
         }
     }
 
@@ -313,7 +305,7 @@ fun HistoryDialog(app: AppState, memo: MemoDetail, onClose: () -> Unit) {
         val list = revisions
         when {
             list == null -> if (error == null) Small("Loading…")
-            list.isEmpty() -> Small("No versions on the server yet. They appear after the first sync.")
+            list.isEmpty() -> Small("No saved versions yet.")
             else ->
                 for (revision in list) {
                     Column(Modifier.fillMaxWidth().clickable { selected = revision }.padding(vertical = 8.dp)) {

@@ -37,8 +37,8 @@ import kotlinx.coroutines.launch
 
 private enum class Mode(val title: String, val action: String) {
     Login("Sign in", "Sign in"),
-    Register("Create your account", "Create account"),
-    Recover("Recover your account", "Recover"),
+    Register("Create account", "Create account"),
+    Recover("Recover account", "Recover"),
 }
 
 @Composable
@@ -142,11 +142,11 @@ fun AuthScreen(app: AppState) {
         Field("Username", username, { username = it })
         if (mode == Mode.Recover) Field("Recovery key", recoveryKey, { recoveryKey = it }, mono = true)
         Field(if (mode == Mode.Recover) "New password" else "Password", password, { password = it }, secret = true)
-        if (mode != Mode.Login) Field("Repeat the password", confirm, { confirm = it }, secret = true)
+        if (mode != Mode.Login) Field("Confirm password", confirm, { confirm = it }, secret = true)
         if (mode == Mode.Register) Field("Invite code", invite, { invite = it })
         if (mode != Mode.Login) {
             Text(
-                "At least 12 characters. Your password encrypts your notes: nobody can reset it for you.",
+                "At least 12 characters. Cannot be reset by the server.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -192,8 +192,7 @@ fun RecoveryKeyScreen(app: AppState, key: String) {
 
     Page("Save your recovery key") {
         Text(
-            "If you forget your password, this key is the only way back into your account. Nobody else can " +
-                "reset it, not even the server's admin. Write it down or store it in a password manager.",
+            "This is the only way to recover your account if you forget your password. Save it somewhere safe.",
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (group in groups) {
@@ -206,7 +205,7 @@ fun RecoveryKeyScreen(app: AppState, key: String) {
                 copied = true
             }) { Text(if (copied) "Copied" else "Copy") }
         }
-        Field("To confirm, type the last group (${groups.size}th)", typed, { typed = it }, mono = true)
+        Field("Enter the last group (${groups.size}th) to confirm", typed, { typed = it }, mono = true)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             {
@@ -223,7 +222,7 @@ fun RecoveryKeyScreen(app: AppState, key: String) {
             enabled = !busy && typed.trim().uppercase() == groups.last(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(if (busy) "Starting…" else "I saved it, continue")
+            Text(if (busy) "Starting…" else "Continue")
         }
     }
 }

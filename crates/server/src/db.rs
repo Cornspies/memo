@@ -18,9 +18,7 @@ use crate::{
 };
 
 const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
-/// Reader connections open at a time. Further reads wait for one.
 const MAX_READERS: usize = 8;
-/// Prepared statements each connection keeps (`prepare_cached`).
 const STATEMENT_CACHE: usize = 64;
 
 pub struct Db {
@@ -36,7 +34,6 @@ struct Readers {
     open: usize,
 }
 
-/// A reader connection on loan. Goes back to the pool when dropped, also if the read panics.
 struct Reader<'a> {
     db: &'a Db,
     conn: Option<Connection>,
@@ -54,7 +51,6 @@ impl Drop for Reader<'_> {
 }
 
 impl Db {
-    /// Opens (creating if needed) and migrates the database.
     pub fn open(path: &Path) -> ApiResult<Self> {
         create_private_file(path)?;
         let mut writer = connect(path)?;
@@ -83,7 +79,6 @@ impl Db {
         f(reader.conn.as_ref().expect("just opened"))
     }
 
-    /// An idle reader, or the right to open one (`conn` is `None`). Waits if all are in use.
     fn reader(&self) -> Reader<'_> {
         let mut readers = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
@@ -158,7 +153,7 @@ fn migrate(conn: &mut Connection) -> ApiResult<()> {
     Ok(())
 }
 
-/// A new random epoch makes every client run a reset sync.
+/// Rotates the epoch so clients perform a reset sync.
 pub fn set_epoch(conn: &Connection) -> rusqlite::Result<String> {
     let epoch = b64_encode(random_bytes::<16>());
     conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('epoch', ?1)", [&epoch])?;
@@ -248,8 +243,7 @@ pub fn log_for_members(tx: &Transaction, memo_id: Uuid, entity: Entity, entity_i
     Ok(())
 }
 
-/// A user lost access to a memo (revoked, or left). Only the `access` row stays in their log,
-/// which renders as revoked: sync has nothing of the memo left to send them.
+/// Revokes a user's memo access while keeping the `access` row so sync reports it as revoked.
 pub fn forget_memo(tx: &Transaction, memo_id: Uuid, user_id: Uuid) -> rusqlite::Result<()> {
     tx.execute(
         "DELETE FROM change_log WHERE user_id = ?1 AND (
@@ -265,7 +259,6 @@ pub fn members_of(conn: &Connection, memo_id: Uuid) -> rusqlite::Result<Vec<Uuid
     stmt.query_map([memo_id.as_bytes()], |r| r.uuid(0))?.collect()
 }
 
-/// `None` if the user is not a member.
 pub fn permission(conn: &Connection, memo_id: Uuid, user_id: Uuid) -> rusqlite::Result<Option<String>> {
     conn.prepare_cached("SELECT permission FROM memo_members WHERE memo_id = ?1 AND user_id = ?2")?
         .query_row(params![memo_id.as_bytes(), user_id.as_bytes()], |r| r.get(0))
@@ -294,21 +287,17 @@ pub fn quota_bytes(conn: &Connection, user_id: Uuid, default: u64) -> rusqlite::
     Ok(quota.map_or(default, |q| q as u64))
 }
 
-/// Whether `extra` more bytes fit in the user's quota.
 pub fn fits_quota(conn: &Connection, user_id: Uuid, extra: u64, default_quota: u64) -> rusqlite::Result<bool> {
     Ok(used_bytes(conn, user_id)?.saturating_add(extra) <= quota_bytes(conn, user_id, default_quota)?)
 }
 
-/// The quota checks of one request. Adding up what a user stores reads all their revisions, so
-/// it is done once per user and then kept up to date as the request stores more.
+/// Per-request cached quota tracker.
 #[derive(Default)]
 pub struct Quota {
-    /// Bytes used and allowed.
     users: HashMap<Uuid, (u64, u64)>,
 }
 
 impl Quota {
-    /// Whether `extra` more bytes fit. If so, they count as used from here on.
     pub fn take(&mut self, conn: &Connection, user_id: Uuid, extra: u64, default_quota: u64) -> rusqlite::Result<bool> {
         let (used, allowed) = match self.users.entry(user_id) {
             Entry::Occupied(entry) => entry.into_mut(),
@@ -323,7 +312,6 @@ impl Quota {
         Ok(true)
     }
 
-    /// The user's bytes went down (a delete): add them up again when next asked.
     pub fn forget(&mut self, user_id: Uuid) {
         self.users.remove(&user_id);
     }

@@ -1,5 +1,4 @@
-//! Sharing and revisions (`docs/api.md#sharing`, `#revisions`). Only the owner shares, changes
-//! permissions or revokes; the server checks that the wrapped keys cover exactly who they must.
+//! Sharing and revision endpoints (`docs/api.md#sharing`, `#revisions`).
 
 use std::collections::BTreeSet;
 
@@ -23,7 +22,6 @@ use crate::{
     sync::{insert_revision, permission_str, valid_ciphertext, visible_memo},
 };
 
-/// The memo's owner, version and key version, if the caller owns it.
 fn owned(tx: &Transaction, memo_id: Uuid, user: Uuid) -> ApiResult<(u64, u32)> {
     let (owner, version, key_version, _) = visible_memo(tx, memo_id, user)?;
     if owner != user {
@@ -246,7 +244,6 @@ pub async fn revision(
         .await
 }
 
-/// Members can read; write-only checks happen where needed.
 pub fn require_write(permission: Permission) -> ApiResult<()> {
     match permission {
         Permission::Write => Ok(()),

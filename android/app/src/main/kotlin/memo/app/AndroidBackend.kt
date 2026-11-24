@@ -55,9 +55,8 @@ private const val MAX_BACKOFF = 5 * 60_000L
 private const val BLOB_CACHE = 1L shl 30
 
 /**
- * The Android backend: memo-core (crates/android) with the account's SQLite store, HTTP to the
- * server, and sync scheduling (`docs/sync.md#when-sync-runs`). Unlike the web client it works
- * offline: everything is local, and sync catches up when the server is reachable.
+ * Android backend: `memo-core` (JNI) with SQLite storage, HTTP API client, and sync scheduling
+ * (`docs/sync.md#when-sync-runs`).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AndroidBackend(private val context: Context) : Backend {

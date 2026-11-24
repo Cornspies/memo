@@ -3,13 +3,13 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// The release key (README.md, Release build). Without it the release APK is unsigned.
+// Release signing config (see android/README.md).
 val keystore = providers.environmentVariable("MEMO_KEYSTORE").orNull
 
 android {
     namespace = "memo.app"
     compileSdk = 37
-    // Only for stripping; the library itself comes from build-rust.sh.
+    // Required for stripping; libmemo.so is built by build-rust.sh.
     ndkVersion = "27.3.13750724"
 
     defaultConfig {
@@ -39,7 +39,6 @@ android {
     }
 }
 
-// libmemo.so from crates/android, built by cargo before every build.
 val buildRust = tasks.register<Exec>("buildRust") {
     workingDir = rootDir
     commandLine("sh", "build-rust.sh")

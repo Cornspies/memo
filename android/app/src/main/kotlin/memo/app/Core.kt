@@ -4,7 +4,7 @@ import memo.ui.BackendException
 import org.json.JSONObject
 import org.json.JSONTokener
 
-/** A reply from crates/native: JSON (a JSONObject, JSONArray, String, Number, Boolean or null) and bytes. */
+/** Reply from `crates/native`: decoded JSON value and optional byte payload. */
 class Reply(private val value: Any?, val data: ByteArray?) {
     val obj get() = value as JSONObject
     val array get() = value as org.json.JSONArray
@@ -14,10 +14,7 @@ class Reply(private val value: Any?, val data: ByteArray?) {
     val raw get() = value
 }
 
-/**
- * Typed access to `Native.call`. Calls block (Argon2 takes about a second), so they only run on
- * [AndroidBackend]'s core dispatcher, one at a time.
- */
+/** Blocking JNI bridge to `Native.call`; run on [AndroidBackend]'s single-threaded core dispatcher. */
 object Core {
     fun call(name: String, vararg args: Pair<String, Any?>, data: ByteArray? = null): Reply {
         val request = JSONObject().put("call", name)

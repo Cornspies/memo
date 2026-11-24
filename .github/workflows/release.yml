@@ -1,21 +1,3 @@
-# Pushing a tag like v0.2.0 for the version in Cargo.toml tests memo, builds everything that ships
-# and publishes a GitHub release with the files: memo-server (with the web app) and memo-desktop for
-# x86_64 and aarch64 Linux, memo-desktop for x86_64 Windows, the signed Android APK, and SHA256SUMS.
-# The release notes are the tagged commit's message, or GitHub's generated notes when the message
-# has no body. A tag with a hyphen (v0.2.0-rc1) becomes a pre-release.
-#
-# Releases are built with the dependencies in the tagged commit's lockfiles (Cargo.lock, bun.lock,
-# gradle.lockfile): the versions that were developed and tested with. The Rust ones are checked
-# against the RustSec advisory database first: a release with a known vulnerability stops there,
-# until Cargo.lock is updated.
-#
-# It needs the repository secrets ANDROID_KEYSTORE_BASE64 (base64 -w0 of the keystore),
-# ANDROID_STORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD (android/README.md).
-#
-# The actions are pinned to commits (the tag is in the comment), so a tag that's moved later can't
-# change what builds a release. Everything else is on the runner image, apart from Bun (pinned
-# below), the latest stable Rust, and Ubuntu's WebKitGTK. The Linux binaries are built on Ubuntu
-# 24.04, so they run with glibc 2.39 or newer.
 name: Release
 
 on:
@@ -44,7 +26,6 @@ jobs:
             fi
           }
           check Cargo.toml "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "memo-server") | .version')"
-          # `cargo check` after changing Cargo.toml updates it; the builds below use --locked.
           check Cargo.lock "$(sed -n '/^name = "memo-server"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)"
           check desktop/tauri.conf.json "$(jq -r .version desktop/tauri.conf.json)"
           check android/app/build.gradle.kts "$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' android/app/build.gradle.kts)"
@@ -62,7 +43,6 @@ jobs:
           cargo install cargo-audit --locked
           cargo audit
 
-  # The web app, built once: the server and the desktop app embed it.
   web:
     needs: check
     runs-on: ubuntu-24.04
@@ -71,7 +51,6 @@ jobs:
       - name: Install Rust
         run: rustup update stable && rustup default stable && rustup target add wasm32-unknown-unknown
       - name: Install wasm-bindgen
-        # The version of the wasm-bindgen crate (web/README.md).
         run: cargo install wasm-bindgen-cli --locked --version "$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/wasm/Cargo.toml)"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -135,8 +114,7 @@ jobs:
           name: web-dist
           path: web/dist
       - name: Build
-        # One at a time: built together, the server would get the features the desktop app turns
-        # on in the crates they share.
+        # Build separately so desktop crate features do not leak into memo-server.
         run: |
           cargo build --release --locked -p memo-server
           cargo build --release --locked -p memo-desktop
@@ -171,7 +149,6 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      # The end-to-end tests run on Linux; these cover memo-core and the store on Windows.
       - name: Unit tests
         run: cargo test --locked -p memo-core -p memo-sqlite -p memo-native
       - name: Build
@@ -205,7 +182,6 @@ jobs:
           MEMO_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           MEMO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          # The NDK of build-rust.sh is on the runner image, unless a later image drops it.
           ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' app/build.gradle.kts)
           export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk
           [ -d "$ANDROID_NDK_HOME" ] || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk"

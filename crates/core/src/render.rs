@@ -1,15 +1,12 @@
-//! Markdown to HTML for clients that display memos in a web view ([`to_blocks`] for native UIs,
-//! with the same rules). The output is safe to insert into the page: raw HTML in the source is shown
-//! as text, links are limited to `http`, `https` and `mailto`, and images only load from
-//! attachments (remote images become links, so opening a memo never contacts a third party).
+//! Safe Markdown-to-HTML renderer (see [`to_blocks`] for native widgets).
+//! Escapes raw HTML, restricts links to `http`/`https`/`mailto`, and loads images only from `attachment:` URLs.
 //!
-//! The markup the client fills in or reacts to:
-//! - `<img class="attachment" data-attachment="<id>" alt="…">`: no `src`; the client sets a `blob:` URL.
-//! - `<input type="checkbox" data-task="<offset>">`: a task box; [`text::toggle_task`](crate::text::toggle_task)
-//!   flips it in the source.
-//! - `<span class="tag" data-tag="<lowercased>">#Tag</span>`.
-//! - `<a class="memo-link" data-memo="<id>" href="#/memo/<id>">`: a link to another memo.
-//! - `<span class="hl-keyword">` and the other [`Token`] classes in highlighted code.
+//! Client hooks:
+//! - `<img class="attachment" data-attachment="<id>" alt="…">` (populated with a `blob:` URL)
+//! - `<input type="checkbox" data-task="<offset>">` (toggled via [`text::toggle_task`](crate::text::toggle_task))
+//! - `<span class="tag" data-tag="<lowercased>">#Tag</span>`
+//! - `<a class="memo-link" data-memo="<id>" href="#/memo/<id>">`
+//! - `<span class="hl-*">` classes from [`Token`]
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use uuid::Uuid;
@@ -26,11 +23,9 @@ const OPTIONS: Options = Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHRO
 
 pub fn to_html(body: &str) -> String {
     let mut events: Vec<Event> = Vec::new();
-    // Open links: whether each one was emitted (unsafe ones are dropped, keeping their text).
     let mut links: Vec<bool> = Vec::new();
     let mut image: Option<(CowStr, String)> = None;
     let (mut in_code, mut boundary) = (false, true);
-    // A fenced block with a language: its text, collected to highlight at the end.
     let mut code: Option<(String, String)> = None;
     for (event, range) in Parser::new_ext(body, OPTIONS).into_offset_iter() {
         if let Some((language, text)) = &mut code {
@@ -92,7 +87,7 @@ pub fn to_html(body: &str) -> String {
             Event::Start(Tag::HtmlBlock) => events.push(Event::Html(r#"<pre class="html">"#.into())),
             Event::End(TagEnd::HtmlBlock) => events.push(Event::Html("</pre>".into())),
             Event::Html(text) | Event::InlineHtml(text) => events.push(Event::Text(text)),
-            // Notes are written line by line: a single newline is a line break.
+            // Treat single newlines as line breaks.
             Event::SoftBreak => {
                 events.push(Event::HardBreak);
                 boundary = true;
@@ -140,12 +135,10 @@ fn push_text_with_tags<'a>(events: &mut Vec<Event<'a>>, text: &str, boundary: bo
     }
 }
 
-/// The language of a fenced block: the info string's first word.
 fn language(info: &str) -> &str {
     info.split_whitespace().next().unwrap_or("")
 }
 
-/// The id of a `memo:<id>` link.
 fn memo_link(url: &str) -> Option<Uuid> {
     url.strip_prefix(MEMO_SCHEME).and_then(|id| Uuid::try_parse(id).ok())
 }
@@ -183,7 +176,6 @@ fn image_html(url: &str, alt: &str) -> String {
     }
 }
 
-/// An absolute URL with an allowed scheme and nothing a browser might strip or reinterpret.
 fn is_safe_url(url: &str) -> bool {
     if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return false;

@@ -1,4 +1,4 @@
-//! Read models for the UI: the memo list, one memo, tags and contact trust. They never expose keys.
+//! Read models for UI views (memo list, detail, tags, statistics, contact trust).
 
 use std::{
     cell::OnceCell,
@@ -24,26 +24,20 @@ use crate::{
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct MemoFilter {
-    /// Words that must all appear in the body, ignoring case.
     #[serde(default)]
     pub query: String,
     #[serde(default)]
     pub tag: Option<String>,
-    /// The archive instead of the main list.
     #[serde(default)]
     pub archived: bool,
-    /// What the memo must all contain.
     #[serde(default)]
     pub has: Vec<Has>,
-    /// Created at or after this time (Unix ms). Clients pass the bounds of a local day.
     #[serde(default)]
     pub created_from: Option<i64>,
-    /// Created before this time (Unix ms).
     #[serde(default)]
     pub created_before: Option<i64>,
 }
 
-/// The quick filters (`docs/crypto.md#vault-payload`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Has {
@@ -66,7 +60,6 @@ impl Has {
     }
 }
 
-/// A saved filter from the vault: a name for a search, a tag and quick filters.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedFilter {
     #[serde(skip_deserializing)]
@@ -82,8 +75,6 @@ pub struct SavedFilter {
 
 pub(crate) const FILTER_PREFIX: &str = "filter/";
 
-/// Counts over the memo list (the archive only as `archived`). Clients count the days with memos
-/// from [`activity`], in their time zone.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Stats {
     pub memos: usize,
@@ -93,13 +84,10 @@ pub struct Stats {
     pub images: usize,
     pub open_tasks: usize,
     pub done_tasks: usize,
-    /// Shared with someone, by the user or with the user.
     pub shared: usize,
-    /// Creation time of the oldest memo.
     pub since: Option<i64>,
 }
 
-/// Another memo, as a link to it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MemoLink {
     pub id: Uuid,
@@ -115,13 +103,10 @@ pub struct MemoSummary {
     pub tags: Vec<String>,
     pub pinned: bool,
     pub archived: bool,
-    /// Has members besides the owner.
     pub shared: bool,
     pub writable: bool,
     pub created_at: i64,
-    /// The later of the server's last write and the local edit.
     pub updated_at: i64,
-    /// Local changes not on the server yet.
     pub dirty: bool,
     pub conflict: bool,
     pub undecoded: Option<UndecodedReason>,
@@ -139,24 +124,20 @@ pub struct MemoDetail {
     pub updated_by: Option<Uuid>,
     pub own: bool,
     pub members: Vec<MemberView>,
-    /// The body's images, and during a conflict also those of the other version.
+    /// Attachments referenced by this memo or the conflicting server version.
     pub attachments: Vec<AttachmentView>,
     pub conflict_with: Option<ConflictView>,
-    /// Memos that link to this one, by title.
     pub linked_from: Vec<MemoLink>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MemberView {
     pub user_id: Uuid,
-    /// The name the user was pinned with, or the one the server gives if there is no pin.
     pub username: String,
     pub permission: Permission,
     pub trust: Trust,
-    /// Of the pinned key, or of the presented one if there is no pin.
     pub fingerprint: String,
-    /// On a memo the user owns: the server lists this member, but the user's own record
-    /// (the vault) does not have them. A revocation will not give them the new key.
+    /// Server-listed member missing from the owner's vault share record.
     pub unconfirmed: bool,
 }
 
@@ -164,12 +145,9 @@ pub struct MemberView {
 #[serde(rename_all = "snake_case")]
 pub enum Trust {
     Me,
-    /// Pinned, and the user compared fingerprints.
     Verified,
     Pinned,
     NotPinned,
-    /// The server presents a different key than the pinned one, or a pinned name under another
-    /// user id. Possible attack.
     Changed,
 }
 
@@ -181,7 +159,6 @@ pub struct AttachmentView {
     pub width: u32,
     pub height: u32,
     pub thumb: Option<ThumbRef>,
-    /// The original can be downloaded or is cached.
     pub available: bool,
     pub thumb_available: bool,
 }
@@ -199,7 +176,6 @@ pub struct TagCount {
     pub count: usize,
 }
 
-/// One memo as the list views need it.
 struct Entry {
     summary: MemoSummary,
     body: String,
@@ -212,15 +188,12 @@ impl Entry {
         self.contents.get_or_init(|| text::contents(&self.body))
     }
 
-    /// The memos this one links to.
     fn links(&self) -> &BTreeSet<Uuid> {
         self.links.get_or_init(|| text::linked_memos(&self.body))
     }
 }
 
-/// The read models over all memos (list, tags, calendar, statistics, backlinks). They share one
-/// pass over the store, kept until the store changes ([`Store::generation`]). A client keeps one
-/// `Views` next to its store, for as long as that store is open.
+/// Cached read models invalidated whenever [`Store::generation`] changes.
 #[derive(Default)]
 pub struct Views {
     cached: Option<(u64, Vec<Entry>)>,
@@ -231,7 +204,6 @@ impl Views {
         Self::default()
     }
 
-    /// Every memo the UI can show.
     fn entries<S: Store>(&mut self, store: &S) -> Result<&[Entry]> {
         let generation = store.generation();
         if self.cached.as_ref().is_none_or(|(cached, _)| *cached != generation) {
@@ -251,7 +223,6 @@ impl Views {
         Ok(self.cached.as_ref().map_or(&[], |(_, entries)| entries))
     }
 
-    /// The memo list: pinned first, then the most recently changed.
     pub fn memo_list<S: Store>(&mut self, store: &S, filter: &MemoFilter) -> Result<Vec<MemoSummary>> {
         let terms: Vec<String> = filter.query.split_whitespace().map(str::to_lowercase).collect();
         let tag = filter.tag.as_deref().map(str::to_lowercase);
@@ -280,7 +251,6 @@ impl Views {
         Ok(list)
     }
 
-    /// When the memos in the main list (not archived) were created, oldest first, for a calendar.
     pub fn activity<S: Store>(&mut self, store: &S) -> Result<Vec<i64>> {
         let mut times: Vec<i64> =
             self.entries(store)?.iter().filter(|e| !e.summary.archived).map(|e| e.summary.created_at).collect();
@@ -311,7 +281,6 @@ impl Views {
         Ok(stats)
     }
 
-    /// Tags of the memos in the main list (not archived), most used first.
     pub fn tag_counts<S: Store>(&mut self, store: &S) -> Result<Vec<TagCount>> {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for entry in self.entries(store)?.iter().filter(|e| !e.summary.archived) {
@@ -395,22 +364,18 @@ impl Views {
     }
 }
 
-/// [`Views::memo_list`] without keeping anything.
 pub fn memo_list<S: Store>(store: &S, filter: &MemoFilter) -> Result<Vec<MemoSummary>> {
     Views::new().memo_list(store, filter)
 }
 
-/// [`Views::activity`] without keeping anything.
 pub fn activity<S: Store>(store: &S) -> Result<Vec<i64>> {
     Views::new().activity(store)
 }
 
-/// [`Views::stats`] without keeping anything.
 pub fn stats<S: Store>(store: &S) -> Result<Stats> {
     Views::new().stats(store)
 }
 
-/// The saved filters from the vault, by name.
 pub fn saved_filters<S: Store>(store: &S) -> Result<Vec<SavedFilter>> {
     let Some(vault) = store.vault()? else { return Ok(Vec::new()) };
     let mut filters: Vec<SavedFilter> = vault
@@ -427,18 +392,14 @@ pub fn saved_filters<S: Store>(store: &S) -> Result<Vec<SavedFilter>> {
     Ok(filters)
 }
 
-/// [`Views::tag_counts`] without keeping anything.
 pub fn tag_counts<S: Store>(store: &S) -> Result<Vec<TagCount>> {
     Views::new().tag_counts(store)
 }
 
-/// [`Views::memo_detail`] without keeping anything.
 pub fn memo_detail<S: Store>(store: &S, user_id: Uuid, id: Uuid) -> Result<MemoDetail> {
     Views::new().memo_detail(store, user_id, id)
 }
 
-/// How far the key a server presents for `user_id` can be trusted, and the key to show the
-/// fingerprint of. For the share dialog, before anything is pinned.
 pub fn contact_trust<S: Store>(store: &S, user_id: Uuid, user: &UserInfo) -> Result<(Trust, String)> {
     let vault = store.vault()?;
     let vault = vault.as_ref().map(|v| v.current());
@@ -466,7 +427,6 @@ fn trust(
     }
 }
 
-/// Decrypts a revision from `GET /memos/{id}/revisions/{version}` with the cached key.
 pub fn open_revision<S: Store>(store: &S, memo_id: Uuid, revision: &Revision) -> Result<MemoPayload> {
     let access = store.access(memo_id)?.ok_or(Error::NotFound)?;
     let key = access.keys.get(&revision.key_version).ok_or(Error::Decrypt)?;
@@ -474,7 +434,6 @@ pub fn open_revision<S: Store>(store: &S, memo_id: Uuid, revision: &Revision) ->
     open_memo(key, &ctx, &revision.ciphertext)
 }
 
-/// The payload to show: the working copy, or the read-only view of an undecodable one.
 fn shown(memo: &MemoRecord) -> Option<&MemoPayload> {
     memo.current().or_else(|| memo.undecoded.as_ref().and_then(|u| u.view.as_ref()))
 }

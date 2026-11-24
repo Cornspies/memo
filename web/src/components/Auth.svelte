@@ -11,7 +11,7 @@
   let confirm = $state("");
   let invite = $state(location.hash.startsWith("#/invite/") ? decodeURIComponent(location.hash.slice(9)) : "");
   let recoveryKey = $state("");
-  /** The desktop app asks which server; the browser uses the one it was loaded from. */
+  /** Server URL prompt is desktop-only; browser uses same origin. */
   let server = $state(readServer());
 
   function readServer() {
@@ -26,8 +26,8 @@
 
   const titles: Record<Mode, string> = {
     login: "Sign in",
-    register: "Create your account",
-    recover: "Recover your account",
+    register: "Create account",
+    recover: "Recover account",
   };
 
   function switchTo(next: Mode) {
@@ -57,7 +57,7 @@
       try {
         if (address) localStorage.setItem("memo-server", address.trim());
       } catch {
-        // Only a convenience.
+        // Optional prefill.
       }
     } catch (e) {
       error = errorText(e, {
@@ -122,13 +122,10 @@
     </label>
     {#if mode !== "login"}
       <label class="field">
-        <span>Repeat the password</span>
+        <span>Confirm password</span>
         <input type="password" bind:value={confirm} required autocomplete="new-password" />
       </label>
-      <p class="muted small-text">
-        At least 12 characters. Your password never leaves this device; it encrypts your memos, so the
-        server cannot reset it.
-      </p>
+      <p class="muted small-text">At least 12 characters. Cannot be reset by the server.</p>
     {/if}
     <button class="primary wide" disabled={busy}>
       {#if busy}Working…{:else}{mode === "login" ? "Sign in" : mode === "register" ? "Create account" : "Recover"}{/if}

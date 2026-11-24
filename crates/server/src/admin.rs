@@ -1,5 +1,4 @@
-//! Admin CLI commands (`docs/server.md#admin-cli`). They work on the database directly, so they
-//! run on the server host; `backup` is safe while the server runs, `restore` is not.
+//! Admin CLI commands (`docs/server.md#admin-cli`).
 
 use std::{
     fs,
@@ -19,7 +18,7 @@ use crate::{
 };
 
 pub struct Invite {
-    /// First 8 hex characters of the code's hash: how `invite list` and `invite revoke` name it.
+    /// First 8 hex characters of the code hash.
     pub id: String,
     pub role: String,
     pub created_at: i64,
@@ -27,7 +26,7 @@ pub struct Invite {
     pub used_by: Option<String>,
 }
 
-/// Returns the code. Only its hash is stored, so it is shown once.
+/// Generates and stores a new invite code, returning the plaintext code once.
 pub fn invite_create(db: &Db, role: &str, valid_ms: i64) -> ApiResult<String> {
     if !matches!(role, "user" | "admin") {
         return Err(ApiError::bad_request("role must be user or admin"));
@@ -123,7 +122,7 @@ fn user_id(tx: &rusqlite::Connection, username: &str) -> ApiResult<Uuid> {
         .ok_or_else(ApiError::not_found)
 }
 
-/// Disabling blocks login and revokes every device; shared memos stay readable for members.
+/// Disables or enables a user; disabling revokes active sessions while leaving shared memos intact.
 pub fn user_set_disabled(db: &Db, username: &str, disabled: bool) -> ApiResult<()> {
     db.write_blocking(|tx| {
         let id = user_id(tx, username)?;
@@ -138,7 +137,6 @@ pub fn user_set_disabled(db: &Db, username: &str, disabled: bool) -> ApiResult<(
     })
 }
 
-/// `None` resets to the server default.
 pub fn user_set_quota(db: &Db, username: &str, quota: Option<u64>) -> ApiResult<()> {
     db.write_blocking(|tx| {
         let id = user_id(tx, username)?;
@@ -154,15 +152,14 @@ pub fn user_delete(db: &Db, username: &str) -> ApiResult<()> {
     })
 }
 
-/// A consistent snapshot of the database (`VACUUM INTO`), the secret, and the blobs (hard
-/// links where possible). Safe while the server runs.
+/// Writes a consistent snapshot (`VACUUM INTO`), `secret`, and `blobs/` (safe while running).
 pub fn backup(db: &Db, data_dir: &Path, target: &Path) -> ApiResult<()> {
     if target.exists() && fs::read_dir(target)?.next().is_some() {
         return Err(ApiError::bad_request(format!("{} is not empty", target.display())));
     }
     create_private_dir(target)?;
     let snapshot = db_path(target);
-    // `VACUUM INTO` fills an empty file, and this one is the server user's only.
+    // Pre-create with 0600 permissions before `VACUUM INTO` writes to it.
     create_private_file(&snapshot)?;
     db.read_blocking(|conn| {
         conn.execute(
@@ -176,8 +173,7 @@ pub fn backup(db: &Db, data_dir: &Path, target: &Path) -> ApiResult<()> {
     Ok(())
 }
 
-/// Puts a backup in place and generates a new epoch, so every client resyncs and pushes back
-/// what the backup lacks. Stop the server first.
+/// Restores a backup and rotates the epoch so clients resync. Stop the server first.
 pub fn restore(source: &Path, data_dir: &Path) -> ApiResult<()> {
     let snapshot = db_path(source);
     if !snapshot.exists() || !source.join("secret").exists() {
@@ -191,7 +187,7 @@ pub fn restore(source: &Path, data_dir: &Path) -> ApiResult<()> {
             fs::remove_file(path)?;
         }
     }
-    // Into a private file: a copy would take the mode of the backup's.
+    // Pre-create with 0600 so the live db does not inherit the backup's permissions.
     create_private_file(&live)?;
     std::io::copy(&mut fs::File::open(&snapshot)?, &mut fs::OpenOptions::new().write(true).open(&live)?)?;
     fs::copy(source.join("secret"), data_dir.join("secret"))?;
@@ -205,7 +201,6 @@ pub fn restore(source: &Path, data_dir: &Path) -> ApiResult<()> {
     Ok(())
 }
 
-/// Copies a directory tree, hard-linking files when both sides are on the same filesystem.
 fn link_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     if !from.exists() {
@@ -223,7 +218,7 @@ fn link_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `2026-10-26 14:03 UTC`, without pulling in a date library.
+/// Formats Unix ms as `YYYY-MM-DD HH:MM UTC`.
 pub fn format_time(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let (days, rest) = (secs.div_euclid(86400), secs.rem_euclid(86400));

@@ -1,5 +1,4 @@
-//! Wire encodings: base64url (no padding) for binary values in JSON, Crockford Base32 for
-//! human-facing strings.
+//! Base64url (unpadded) and Crockford Base32 encodings.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 

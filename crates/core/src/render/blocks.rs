@@ -1,7 +1,5 @@
-//! Markdown as a tree of blocks, for clients that draw memos with native widgets (Android). Same
-//! rules as [`to_html`](super::to_html): raw HTML is text, only safe links are kept, images come
-//! only from attachments, single newlines are line breaks, and tags and task boxes are marked.
-//! Links to other memos keep their `memo:<id>` URL in [`Style::link`].
+//! Markdown-to-block-tree renderer for native widgets (same sanitization rules as [`to_html`](super::to_html)).
+//! Links to other memos keep `memo:<id>` in [`Style::link`].
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 use serde::Serialize;
@@ -23,13 +21,12 @@ pub enum Block {
     Quote {
         blocks: Vec<Block>,
     },
-    /// `start` is set for ordered lists.
+    /// Ordered list starting index.
     List {
         start: Option<u64>,
         items: Vec<ListItem>,
     },
-    /// Fenced and indented code, and raw HTML blocks (shown as text). `spans` splits `text` by
-    /// [`Token`] if the block names a known language, and is empty otherwise.
+    /// Code or raw HTML block; `spans` holds highlighted tokens if language is recognized.
     Code {
         text: String,
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -70,7 +67,7 @@ pub enum Inline {
         #[serde(flatten)]
         style: Style,
     },
-    /// `#Name` as written; `tag` is the lowercased name the tag filter uses.
+    /// `#Name` as written and its lowercased filter key.
     Tag {
         name: String,
         tag: String,

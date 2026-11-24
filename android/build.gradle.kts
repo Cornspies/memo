@@ -5,8 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
 }
 
-// Every resolved version, transitive ones included, is pinned in a gradle.lockfile.
-// Update on purpose: ./gradlew dependencies --write-locks, then scripts/maven-ages.py.
+// Resolved versions are pinned in gradle.lockfile (check ages with scripts/maven-ages.py).
 buildscript {
     configurations.classpath { resolutionStrategy.activateDependencyLocking() }
 }

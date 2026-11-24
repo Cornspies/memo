@@ -1,5 +1,4 @@
-//! Code highlighting with syntect's bundled grammars. Scopes are reduced to a few token kinds, so
-//! the web CSS and the Android theme each colour them in their own palette.
+//! Syntax highlighting via syntect grammars, reduced to [`Token`] categories.
 
 use std::sync::OnceLock;
 
@@ -9,7 +8,6 @@ use syntect::{
     util::LinesWithEndings,
 };
 
-/// Longer code is shown plain.
 const MAX_LEN: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -25,7 +23,6 @@ pub enum Token {
 }
 
 impl Token {
-    /// The class [`to_html`](super::to_html) gives the token's `<span>`.
     pub fn class(self) -> &'static str {
         match self {
             Token::Comment => "hl-comment",
@@ -39,8 +36,6 @@ impl Token {
     }
 }
 
-/// Names people write after the fence that the bundled grammars do not know, mapped to the
-/// closest one they do.
 const ALIASES: [(&str, &str); 14] = [
     ("javascript", "js"),
     ("typescript", "js"),
@@ -58,7 +53,6 @@ const ALIASES: [(&str, &str); 14] = [
     ("golang", "go"),
 ];
 
-/// Runs of `code` with their token kind, or `None` if the language is unknown.
 pub fn highlight<'a>(code: &'a str, language: &str) -> Option<Vec<(Option<Token>, &'a str)>> {
     if code.len() > MAX_LEN {
         return None;

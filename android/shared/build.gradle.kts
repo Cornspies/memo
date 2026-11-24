@@ -1,5 +1,3 @@
-// The UI, in Compose Multiplatform. It only knows the `Backend` interface; the app module
-// implements it on Android.
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kmp.library)

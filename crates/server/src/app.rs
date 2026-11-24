@@ -68,7 +68,6 @@ async fn health() -> Json<Health> {
     Json(Health { api: API_VERSION, version: env!("CARGO_PKG_VERSION").into() })
 }
 
-/// Client IP, request log, and the headers every response gets.
 async fn http_layer(State(app): State<App>, mut request: Request, next: Next) -> Response {
     let started = Instant::now();
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());

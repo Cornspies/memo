@@ -1,21 +1,16 @@
 # Sync protocol
 
-Goals: clients work fully offline; when they reconnect, everything converges; no edit is ever
-silently lost; and the server never needs plaintext to do any of this.
-
 ## Model
 
 - The server is the source of truth for **ordering**. It holds the current ciphertext of each entity
   and the version history of memos.
-- Each client keeps a full local copy: decrypted memos, keys and state. It records what it changed
-  locally as **dirty flags**, not as a queue of operations, so many edits to one memo collapse into
-  a single push.
-- All synced data moves through one endpoint, `POST /api/v1/sync`. Attachment bytes use separate
+- Each client keeps a full local copy: decrypted memos, keys and state. Local changes are recorded as
+  **dirty flags**, not as an operation queue, so multiple edits to one memo collapse into a single push.
+- Sync data moves through `POST /api/v1/sync`. Attachment bytes use separate
   binary endpoints. Sharing and account management are online-only REST calls (see [api.md](api.md)).
 
-The sync engine (dirty tracking, building the push, applying results and changes, merging) is part of
-`crates/core` (`memo_core::sync`). It does no I/O itself: it builds each request, the client sends it
-with its own HTTP stack, and the engine applies the response. Storage sits behind the `Store` trait:
+The sync engine (dirty tracking, push construction, response application, merging) lives in
+`crates/core` (`memo_core::sync`). The engine performs no I/O: it produces request structs, the client sends them, and the engine applies the response. Storage sits behind the `Store` trait:
 
 | Client | Store backend |
 |---|---|
@@ -225,11 +220,11 @@ Within a page, the client applies the `vault` entity first.
 
 ### In-flight writes
 
-If a response is lost, the client cannot know whether its `memo.put` landed. It does not need to: the
-next push for that memo goes out with the same `base_version`, so at most one attempt can have landed,
-and that one comes back as a change with `version = in_flight.version`. If its payload equals any
-snapshot in `in_flight`, it is the client's own write: it becomes `base`, and `local` stays dirty only
-if the user kept editing. Without this, typing after a lost response would conflict with itself.
+If a response is lost, the client cannot determine whether its `memo.put` landed. The
+next push for that memo uses the same `base_version`, so at most one attempt can succeed,
+and that version arrives as a change with `version = in_flight.version`. If its payload matches any
+snapshot in `in_flight`, it is recognized as the client's own write: it becomes `base`, and `local` stays dirty only
+if the user kept editing. Without this, editing after a lost response would conflict with itself.
 
 ### Applying a memo change
 
@@ -301,7 +296,7 @@ When the response has `reset: true`, the client runs a full resync:
 2. **The server lost data** (restored from a backup, or a rollback attack). If the local
    `server_version` of a memo is greater than the server's version, the client keeps its local content.
    It marks the memo dirty against the server's version, with a merge base equal to the server's
-   payload, so the newer content goes back up. In effect, devices restore what the backup lost. The
+   payload, so the newer content is pushed back up. The
    client shows a notice: "the server returned older data than this device had". If the server has the
    **same** version with different content (another device rewrote it after the restore), the memo
    goes into `conflict`.
@@ -324,8 +319,7 @@ When the response has `reset: true`, the client runs a full resync:
   (step 5). A completed upload fans out an `attachment` change with `uploaded: true`.
 - Other devices might receive the memo before the blobs. They show a placeholder and download once
   `uploaded` is true.
-- Downloads are lazy: thumbnails when a memo is displayed (native clients may prefetch them on
-  unmetered networks), originals when the image is opened. Native clients keep an LRU cache of
+- Downloads are lazy: thumbnails when a memo is displayed, originals when the image is opened. Native clients keep an LRU cache of
   the **encrypted** blobs (default 1 GiB) and decrypt them in memory on display.
 
 ## When sync runs
@@ -338,6 +332,3 @@ When the response has `reset: true`, the client runs a full resync:
 | 2 s after the last local edit | ✓ | ✓ | ✓ |
 | Periodic while in foreground | every 5 min | every 5 min | every 5 min |
 | Background | — | WorkManager periodic, 1 h | — |
-
-Later: `GET /api/v1/events` (SSE) sends `{"seq": n}` whenever the user's log advances, so foreground
-clients sync right away. The protocol does not change for this.

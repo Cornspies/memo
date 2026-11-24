@@ -12,7 +12,6 @@ use uuid::Uuid;
 
 use super::SqliteStore;
 
-/// xorshift64*: deterministic, so a failure reproduces.
 struct Rng(u64);
 
 impl Rng {
@@ -87,7 +86,6 @@ fn kind(rng: &mut Rng) -> AttachmentKind {
     if rng.coin() { AttachmentKind::Original } else { AttachmentKind::Thumbnail }
 }
 
-/// Every read the engine makes, so the two stores can be compared.
 fn snapshot(s: &impl Store, ids: &[Uuid]) -> String {
     let mut out = format!("{:?}\n{:?}\n{:?}\n{:?}\n", s.meta(), s.memo_ids(), s.state_ids(), s.attachment_ids());
     out += &format!("{:?}\n{:?}\n{:?}\n", s.dirty_memo_ids(), s.undecoded_memo_ids(), s.dirty_state_ids());
@@ -225,7 +223,6 @@ fn survives_reopening() {
         store.commit().unwrap();
         store.begin().unwrap();
         store.delete_memo(id).unwrap();
-        // Dropped with the transaction still open: it must not land.
     }
     let store = SqliteStore::open(&path).unwrap();
     assert_eq!(store.memo(id).unwrap(), Some(m));
@@ -247,11 +244,10 @@ fn trimming_keeps_recent_and_unsent_blobs() {
         store.put_blob(id, AttachmentKind::Original, &[0; 100]).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    // ids[0] is the oldest but still waiting for its upload.
     let mut unsent = attachment(&mut Rng(1), ids[0], ids[0]);
     unsent.upload_original = true;
     store.put_attachment(&unsent).unwrap();
-    store.blob(ids[1], AttachmentKind::Original).unwrap(); // used again: now the newest
+    store.blob(ids[1], AttachmentKind::Original).unwrap();
 
     assert_eq!(store.trim_blobs(250).unwrap(), 100);
     let kept: Vec<bool> = ids.iter().map(|&id| store.blob(id, AttachmentKind::Original).unwrap().is_some()).collect();
@@ -274,7 +270,6 @@ fn views_follow_the_store() {
     let id = client::create_memo(&mut store, &account, MemoPayload::new("first #tag", 1), 1).unwrap();
     assert_eq!(views.memo_list(&store, &all).unwrap()[0].title, "first #tag");
 
-    // Reads leave the generation alone, also a blob read, which notes when it was used.
     let generation = store.generation();
     store.put_blob(id, AttachmentKind::Original, b"envelope").unwrap();
     assert!(store.blob(id, AttachmentKind::Original).unwrap().is_some());

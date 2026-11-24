@@ -1,7 +1,5 @@
 # Cryptography
 
-Everything here is implemented once, in `crates/core`. Clients call it and never reimplement it.
-
 ## Primitives
 
 | Purpose | Primitive |
@@ -71,7 +69,7 @@ memo_key[key_version] (random per memo, rotated on revocation)
 
 The account key and key pair never change during the account's lifetime. A password change or recovery
 only re-wraps the account key, so all memo keys and contact pins stay valid. Because a user's public
-key never changes, **a changed public key always means something is wrong** (see *Contact keys*).
+key never changes, **a different public key indicates tampering** (see *Contact keys*).
 
 ### Password-derived keys
 
@@ -131,8 +129,8 @@ pt     = memo_key (32 bytes)
 wrapped_key = 0x01 || enc:[32] || ct:[48]                       (81 bytes)
 ```
 
-Auth mode lets a member verify that the key really came from the memo's owner. Without it, a malicious
-server could invent a memo key, wrap it for you, and slip a fake "shared" memo into your account.
+Auth mode lets a member verify that the key came from the memo's owner. Without it, a malicious
+server could invent a memo key, wrap it for a member, and inject a forged shared memo.
 The owner wraps keys for themselves the same way (`member_id = owner_id`).
 
 A public key that is a low-order point makes the key agreement fail. The server rejects such keys at
@@ -265,8 +263,8 @@ opaque `application/octet-stream`.
 Clients, before encrypting:
 
 1. **Allowlist:** `image/jpeg`, `image/png`, `image/webp`, `image/gif`. Clients detect the type from
-   magic bytes, not the file name. HEIC/HEIF is converted to JPEG on the device. Anything else is
-   rejected for now.
+   magic bytes, not the file name. HEIC/HEIF is converted to JPEG on the device. Other types are
+   rejected.
 2. **Strip metadata by default** (EXIF, XMP, IPTC, PNG text chunks). If EXIF orientation is not 1,
    the image is re-encoded with the rotation applied. Otherwise metadata is removed without
    re-encoding.
@@ -281,7 +279,7 @@ and HTML are never rendered. The web client renders through `Blob` URLs with the
 Android's native UI): raw HTML in a body is shown as text; links are kept only for `http`, `https`
 and `mailto` and open with `rel="noopener noreferrer"`; images load only from `attachment:` URLs,
 and remote images become links, so opening a memo never contacts a third party. The page's CSP
-blocks inline scripts as a second line of defence; Android never uses a web view for memos.
+blocks inline scripts; Android never uses a web view for memos.
 
 ## Account flows
 
@@ -309,8 +307,7 @@ the password at every start.
 On the desktop, *Lock* signs the device out and deletes the stored keys and token; the local database
 stays, and unlocking is a new login (online) that reopens it. Only signing out deletes it.
 
-**Web session:** keys live in memory only. An optional "keep unlocked in this browser" setting (off by
-default) wraps `account_key` with a non-extractable WebCrypto AES-GCM key kept in IndexedDB.
+**Web session:** keys live in memory only.
 
 **Change password:** the client re-authenticates with the current `auth_key`, then sends a new salt,
 KDF parameters, `auth_key` and `enc_account_key`. It can optionally revoke all other devices.
@@ -326,6 +323,4 @@ KDF parameters, `auth_key` and `enc_account_key`. It can optionally revoke all o
 
 ## Test vectors
 
-`crates/core` generates JSON test vectors (`docs/test-vectors/`) for every derivation, envelope,
-HPKE wrap, payload encoding and recovery-key encoding. The WASM and Android builds run the same vectors
-in CI, so all platforms are guaranteed to produce byte-identical results.
+`crates/core` generates and verifies JSON test vectors in `docs/test-vectors/`.

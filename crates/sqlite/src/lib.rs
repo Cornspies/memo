@@ -1,8 +1,4 @@
-//! The [`Store`] of the native clients (Android, desktop): one SQLite file per account.
-//!
-//! Records are stored as JSON, next to the columns the engine looks them up by. Attachment blobs
-//! (encrypted envelopes) live in the same file. Downloaded ones are a cache: [`SqliteStore::trim_blobs`]
-//! drops the least recently used, but never one still waiting to be uploaded.
+//! SQLite [`Store`] implementation for native clients (one database file per account).
 
 use std::{
     cell::Cell,
@@ -54,8 +50,6 @@ const SCHEMA_VERSION: i64 = 1;
 
 pub struct SqliteStore {
     conn: Connection,
-    /// Counts writes to memos, access records and states ([`Store::generation`]). This connection
-    /// is the only writer of its file.
     generation: Cell<u64>,
 }
 
@@ -83,8 +77,7 @@ impl SqliteStore {
         Ok(Self { conn, generation: Cell::new(0) })
     }
 
-    /// Evicts cached blobs, least recently used first, until they take at most `budget` bytes.
-    /// Blobs of attachments with a pending upload stay and do not count. Returns the bytes freed.
+    /// Evicts cached blobs (LRU first) down to `budget` bytes, skipping blobs with pending uploads.
     pub fn trim_blobs(&mut self, budget: u64) -> Result<u64> {
         let tx = self.conn.transaction().map_err(store)?;
         let mut evict = Vec::new();
@@ -133,7 +126,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// A write that the read models depend on.
     fn change(&self, sql: &str, params: impl rusqlite::Params) -> Result<()> {
         self.generation.set(self.generation.get() + 1);
         self.exec(sql, params)
@@ -150,7 +142,6 @@ impl Store for SqliteStore {
     }
 
     fn rollback(&mut self) {
-        // Fails only if no transaction is open, and then there is nothing to undo.
         let _ = self.conn.execute_batch("ROLLBACK");
         self.generation.set(self.generation.get() + 1);
     }

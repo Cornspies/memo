@@ -12,10 +12,10 @@
 |---|---|---|
 | Someone with a copy of the database, blob directory or backups | See metadata (below). Try to brute-force a user's password offline against `auth_hash` / the KDF | Read content without guessing the password or having a recovery key. Argon2id parameters set the cost of guessing |
 | Malicious or compromised server, with users on **native clients** (desktop, Android) | Withhold or delay changes, refuse service, delete data, lie about memberships, serve wrong public keys to users who have not pinned them yet | Read content. Forge or modify memo content or attachments. Replay an old memo version as newer. Get itself added to a memo |
-| Malicious or compromised server, with users on the **web client** | Everything above, **plus** serve modified JavaScript/WASM that captures passwords or keys | — (no protection: see limitations) |
+| Malicious or compromised server, with users on the **web client** | Everything above, **plus** serve modified JavaScript/WASM that captures passwords or keys | None (see limitations) |
 | Another user on the same server | Look up usernames and public keys. Share memos with you | Read memos that were not shared with them. Access attachments of those memos |
 | Former member (after revocation) | Keep whatever they downloaded while they had access | Read any version written after revocation (the memo key is rotated) |
-| Network attacker | Nothing beyond what TLS at the reverse proxy allows | — |
+| Network attacker | Nothing beyond what TLS at the reverse proxy allows | None |
 
 ## Metadata visible to the server
 
@@ -40,18 +40,15 @@ and contact verification state are encrypted.
 
 ## Known limitations
 
-1. **The web client trusts the server that delivers its code.** Web E2E apps all share this. For
-   protection against the server operator, use the native clients.
+1. **The web client trusts the server that delivers its code.** Use a native client to avoid trusting the server with client code.
 2. **Permissions are enforced by the server, not by cryptography.** Every member holds the memo key.
    A `read` member and a colluding server could write new versions, which the other members' clients
-   would accept. Future work: per-edit signatures.
-3. **The editor shown on a version (`updated_by`) is asserted by the server, not authenticated.** Same
-   future work as above.
+   would accept.
+3. **The editor shown on a version (`updated_by`) is asserted by the server, not authenticated.**
 4. **Forgotten password + lost recovery key = permanent data loss.** No administrator can reset it.
 5. **Trust on first use for contact keys.** The first public key a client sees for a user is pinned.
    A server that lies *at first contact* is only detected if the users compare fingerprints out of band.
-6. **The protocol is not audited.** It composes standard primitives (Argon2id, HKDF, XChaCha20-Poly1305,
-   HPKE) in a conventional way, but nobody has formally reviewed this construction.
+6. **The protocol has not been formally audited.**
 7. **Rollback across all of a user's devices.** A client rejects memo and vault versions lower than the
    highest it has seen. A brand-new device, though, has no history to compare against: a server could
    hand it an old vault, without the newer contact pins and share records, or old memo versions.

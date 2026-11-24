@@ -1,13 +1,6 @@
-// The desktop app's backend (`desktop/`): memo-core with its SQLite store runs on the Rust side of
-// the Tauri app, which also does the HTTP and keeps the keys in the OS keyring. This drives it over
-// one IPC command, schedules sync (`docs/sync.md#when-sync-runs`) and keeps the account. Unlike the
-// browser it works offline: everything is local, and sync catches up when the server is reachable.
-//
-// The device token and the account's keys never come here: the Rust side keeps them and adds the
-// token to requests itself (`desktop/src/calls.rs`).
-//
-// The calls are in `desktop/src/calls.rs`; `core` forwards to `crates/native`. In debug builds,
-// `memo-desktop --serve` answers the same calls over HTTP (`?ipc=http`) for the end-to-end test.
+// Desktop app backend (`desktop/`): drives `memo-core` + SQLite + keyring over Tauri IPC
+// (`memo-desktop --serve` exposes the same calls over `?ipc=http` for e2e tests).
+// Secrets and device tokens remain on the Rust side (`desktop/src/calls.rs`).
 
 import { exportPaths, extension, linkExported } from "./exported";
 import { prepareImage } from "./images";
@@ -45,7 +38,6 @@ type Transport = (name: string, body: Uint8Array) => Promise<Uint8Array>;
 
 /** The Tauri window, or `memo-desktop --serve` (`?ipc=http`); `null` in a plain browser. */
 export function nativeTransport(): Transport | null {
-  // What `@tauri-apps/api`'s `invoke` calls; using it directly saves the dependency.
   const tauri = (window as { __TAURI_INTERNALS__?: { invoke: (...args: unknown[]) => Promise<ArrayBuffer> } })
     .__TAURI_INTERNALS__;
   if (tauri) {

@@ -15,9 +15,7 @@ use crate::{
     share::{KeyGrant, wrap_memo_key},
 };
 
-/// Body of `POST /memos/{id}/members`: every key version wrapped for `user`. Pins `user`'s key
-/// (from `GET /users/lookup`) if it is new, and refuses if it differs from the pin or the name is
-/// pinned under another user id. Records the share in the vault.
+/// Wraps every existing memo key version for `user`, pinning their key in the vault if new.
 pub fn prepare_share<S: Store>(
     store: &mut S,
     account: &UnlockedAccount,
@@ -48,8 +46,7 @@ pub fn prepare_share<S: Store>(
     })
 }
 
-/// A revocation in progress. Send `request` to `POST /memos/{id}/revoke`, then call
-/// [`apply_revoke`]. On `409`, sync and prepare again.
+/// Pending key rotation to commit via [`apply_revoke`] after `POST /memos/{id}/revoke` succeeds.
 #[derive(Debug)]
 pub struct PreparedRevoke {
     pub memo_id: Uuid,
@@ -57,9 +54,7 @@ pub struct PreparedRevoke {
     new_key: MemoKey,
 }
 
-/// Rotates the memo key away from `user_ids`. Each remaining member the server lists must be one
-/// the account shared the memo with (the vault's record) and gets the new key wrapped to their
-/// **pinned** public key. Anyone else on the list is an [`Error::UnknownMember`].
+/// Rotates the memo key away from `user_ids`, verifying remaining members against vault shares and pins.
 pub fn prepare_revoke<S: Store>(
     store: &S,
     account: &UnlockedAccount,
@@ -101,8 +96,6 @@ pub fn prepare_revoke<S: Store>(
     Ok(PreparedRevoke { memo_id, request, new_key })
 }
 
-/// Records the rotation the server accepted. Unsynced local edits stay dirty and are pushed
-/// under the new key by the next sync.
 pub fn apply_revoke<S: Store>(store: &mut S, prepared: PreparedRevoke, response: RevokeResponse) -> Result<()> {
     let PreparedRevoke { memo_id, request, new_key } = prepared;
     if response.version != request.base_version + 1 {
@@ -129,7 +122,6 @@ fn owned_on_server<S: Store>(store: &S, account: &UnlockedAccount, memo_id: Uuid
         return Err(Error::NotOwner);
     }
     if memo.server_version == 0 {
-        // Not on the server yet: sync first.
         return Err(Error::NotFound);
     }
     Ok(memo)

@@ -11,9 +11,7 @@
   import ShareDialog from "./ShareDialog.svelte";
 
   let { id: openedId, startEditing = false }: { id: string; startEditing?: boolean } = $props();
-  // Main keys the pane by memo, so this is its memo for good. The prop reads Main's route, which
-  // is the next memo by the time the cleanup after leaving resumes from an await: discarding an
-  // empty new memo then deleted the memo opened next.
+  // Capture initial memo ID because route updates before async leave cleanup finishes.
   // svelte-ignore state_referenced_locally
   const id = openedId;
 
@@ -62,7 +60,7 @@
       else toast("danger", errorText(e));
       return;
     }
-    // A sync may have merged another device's edit into the text being edited.
+  // Sync may have merged a remote edit into the open draft.
     if (!editing || next.body !== saved) adopt(next.body);
     memo = next;
     missing = false;
@@ -92,7 +90,7 @@
     } catch (e) {
       if (errorCode(e) === "in_conflict") {
         editing = false;
-        toast("warning", "This memo was changed elsewhere at the same time. Choose what to keep.");
+        toast("warning", "This memo was edited elsewhere. Resolve the conflict first.");
       } else {
         toast("danger", errorText(e));
       }
@@ -205,8 +203,8 @@
     if (!memo) return;
     const shared = memo.members.length > 1;
     const question = shared
-      ? "Delete this memo for everyone it is shared with?"
-      : "Delete this memo? It cannot be restored.";
+      ? "Delete this memo for everyone?"
+      : "Delete this memo? This cannot be undone.";
     if (!confirm(question)) return;
     await act(async () => {
       await backend.remove(id);
@@ -215,7 +213,7 @@
   }
 
   async function leave() {
-    if (!confirm("Leave this shared memo? You will lose access to it.")) return;
+    if (!confirm("Leave this shared memo?")) return;
     await act(async () => {
       await backend.leave(id);
       go("/");
@@ -236,8 +234,8 @@
 {#if missing}
   <div class="center muted">
     <div>
-      <p>This memo does not exist (any more).</p>
-      <button onclick={() => go("/")}>Back to the list</button>
+      <p>Memo not found.</p>
+      <button onclick={() => go("/")}>Back to memos</button>
     </div>
   </div>
 {:else if memo}
@@ -280,23 +278,21 @@
 
     <div class="content">
       {#if memo.undecoded === "missing_key"}
-        <p class="notice warning">The key for this memo has not arrived yet. It will open after the next sync.</p>
+        <p class="notice warning">Waiting for memo key. Try syncing again.</p>
       {:else if memo.undecoded === "undecryptable"}
-        <p class="notice danger">
-          This memo cannot be decrypted. Its key may not come from its owner, or the data was damaged.
-        </p>
+        <p class="notice danger">Cannot decrypt this memo.</p>
       {:else if memo.undecoded === "newer_format"}
-        <p class="notice warning">This memo was saved by a newer version of memo. It is read-only here.</p>
+        <p class="notice warning">Saved by a newer version of memo. Read-only here.</p>
       {/if}
       {#if memo.push_error === "forbidden"}
         <div class="notice danger row">
-          <span class="spacer">You can no longer edit this memo. Your changes are kept on this device.</span>
+          <span class="spacer">You no longer have edit access. Save your changes as a new memo.</span>
           <button onclick={copy}>Save as a new memo</button>
         </div>
       {:else if memo.push_error === "quota_exceeded"}
-        <p class="notice danger">Your storage quota is full. This memo's changes are not on the server yet.</p>
+        <p class="notice danger">Storage quota full. Changes are saved locally only.</p>
       {:else if memo.push_error === "invalid"}
-        <p class="notice danger">The server refused the last change. Edit the memo to try again.</p>
+        <p class="notice danger">Server rejected this change. Edit the memo to retry.</p>
       {/if}
 
       {#if memo.conflict && memo.conflict_with}
@@ -311,7 +307,7 @@
           onpaste={paste}
           ondrop={drop}
           ondragover={(e) => e.preventDefault()}
-          placeholder="Write in Markdown. #tags, - [ ] tasks, images by paste or drop."
+          placeholder="Markdown, #tags, - [ ] tasks"
           spellcheck="true"
         ></textarea>
       {:else}
@@ -341,7 +337,7 @@
 
     <footer class="small-text muted">
       {#if memo.server_version === 0}
-        Not on the server yet.
+        Not synced yet
       {:else}
         <span title={dateTime(memo.updated_at)}>Changed {when(memo.updated_at)}{author ? ` by ${author}` : ""}</span>
       {/if}

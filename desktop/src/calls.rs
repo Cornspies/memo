@@ -1,12 +1,6 @@
-//! What the frontend can ask of the Rust side (`web/src/lib/native.ts`). Each call takes and returns
-//! bytes. Calls that carry JSON and data frame them as a big-endian `u32` length, the JSON, then the
-//! data. Errors are strings; `network: …` means the server could not be reached.
-//!
-//! The device token and the account's keys stay on this side. A sign-in's token is taken out of
-//! the server's answer and the keys out of memo-core's before the frontend sees them;
-//! `session_commit` makes them the session and stores them. Requests then get the token added
-//! here and only go to the server the account signed in to. So a script that got into the web
-//! view could read the memos it shows, but not take the keys or the token with it.
+//! Rust IPC backend for the desktop app (`web/src/lib/native.ts`).
+//! Binary payloads are framed as `[len:u32be | json | data]`.
+//! Device tokens and account keys stay in Rust and are not exposed to the webview.
 
 use std::{
     fs,
@@ -25,14 +19,12 @@ use ureq::{
 };
 
 const CLIENT: &str = "desktop/0.1.0";
-/// Larger than any response the API sends (attachments are at most 25 MB plus overhead).
+/// Larger than the 25 MB attachment limit plus framing overhead.
 const MAX_RESPONSE: u64 = 64 << 20;
 const KEYRING_SERVICE: &str = "memo";
 const KEYRING_USER: &str = "account";
-/// The signed-in account without its secrets (server, username, user id), so a locked app knows it.
 const ACCOUNT_FILE: &str = "account.json";
 
-/// Where the account's secrets live: the OS keyring, or (in test mode) a file.
 pub enum Secrets {
     Keyring,
     File(PathBuf),
@@ -43,12 +35,8 @@ pub struct Ctx {
     pub downloads: PathBuf,
     pub secrets: Secrets,
     agent: Agent,
-    /// The keyring store could not be opened: secrets are not kept, and the app asks for the
-    /// password at every start.
     keyring_error: Mutex<Option<String>>,
-    /// Set while signed in and unlocked.
     session: Mutex<Option<Session>>,
-    /// What a sign-in in progress has produced so far.
     pending: Mutex<Pending>,
 }
 
@@ -62,22 +50,18 @@ struct Session {
 struct Pending {
     server: Option<String>,
     token: Option<String>,
-    /// The `secrets` memo-core returned when it opened the account.
     secrets: Option<Value>,
 }
 
-/// The API calls a signed-out app may make, to any server the user names.
+/// Auth endpoints allowed before sign-in (to any user-specified server).
 const SIGN_IN_PATHS: [&str; 5] =
     ["/auth/prelogin", "/auth/login", "/auth/register", "/auth/recover", "/auth/recover/complete"];
-/// Those of them that answer with a device token.
 const TOKEN_PATHS: [&str; 3] = ["/auth/login", "/auth/register", "/auth/recover/complete"];
-/// The memo-core calls that open an account and return its keys.
 const OPENING_CALLS: [&str; 4] = ["register_finish", "login_finish", "recover_finish", "open"];
 
 impl Ctx {
     pub fn new(data_dir: PathBuf, downloads: PathBuf, secrets: Secrets) -> Result<Arc<Ctx>, String> {
         fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-        // Decrypted memos and their keys live below it. On Windows, the user's AppData is private.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -149,14 +133,13 @@ fn split(body: &[u8]) -> Result<(&[u8], &[u8]), String> {
     Ok((json, &body[4 + len..]))
 }
 
-/// A reply of `memo_native::call`: its status byte, JSON and data.
 fn reply_parts(reply: &[u8]) -> Option<(u8, Value, &[u8])> {
     let len = u32::from_be_bytes(reply.get(1..5)?.try_into().ok()?) as usize;
     let json = serde_json::from_slice(reply.get(5..5 + len)?).ok()?;
     Some((reply[0], json, &reply[5 + len..]))
 }
 
-/// When memo-core opened an account, its keys stay here and the frontend gets the rest.
+/// Strips `secrets` from account-opening replies and caches them in `ctx.pending`.
 fn keep_secrets(ctx: &Ctx, request: &[u8], reply: Vec<u8>) -> Vec<u8> {
     let call = serde_json::from_slice::<Value>(request).ok();
     let call = call.as_ref().and_then(|r| r["call"].as_str()).unwrap_or_default();
@@ -176,18 +159,14 @@ fn keep_secrets(ctx: &Ctx, request: &[u8], reply: Vec<u8>) -> Vec<u8> {
 #[derive(Deserialize)]
 struct HttpRequest {
     method: String,
-    /// Below `/api/v1`.
     path: String,
-    /// For signing in. Once signed in, requests only go to the account's server.
     server: Option<String>,
-    /// Add this device's token.
     auth: bool,
     #[serde(rename = "type")]
     content_type: Option<String>,
 }
 
-/// The API, from Rust: the webview's `fetch` would need CORS. Returns the status (big-endian `u32`)
-/// and the body. Statuses are not errors; the frontend reads the API's error bodies.
+/// Executes an API request from Rust (bypasses webview CORS) and returns `[status:u32be | body]`.
 fn http(ctx: &Ctx, body: &[u8]) -> Result<Vec<u8>, String> {
     let (request, data) = split(body)?;
     let r: HttpRequest = serde_json::from_slice(request).map_err(|e| e.to_string())?;
@@ -220,7 +199,6 @@ fn http(ctx: &Ctx, body: &[u8]) -> Result<Vec<u8>, String> {
     let status = response.status().as_u16();
     let mut bytes =
         response.body_mut().with_config().limit(MAX_RESPONSE).read_to_vec().map_err(|e| format!("network: {e}"))?;
-    // A new device token: it stays here, with the server it is for.
     if token.is_none() && (200..300).contains(&status) && TOKEN_PATHS.contains(&r.path.as_str()) {
         let mut answer: Value = serde_json::from_slice(&bytes).map_err(|_| "network: not a memo server")?;
         let device_token = answer.as_object_mut().and_then(|o| o.remove("token"));
@@ -233,8 +211,6 @@ fn http(ctx: &Ctx, body: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Opens the account stored on this device. `{user_id, fingerprint}`, `null` if there is none, or
-/// `{"unavailable": "…"}` when there is no keyring to read.
 fn session_restore(ctx: &Ctx) -> Result<Value, String> {
     let stored = match secrets_get(ctx)? {
         Value::String(text) => text,
@@ -244,7 +220,7 @@ fn session_restore(ctx: &Ctx) -> Result<Value, String> {
     let (Some(token), Some(secrets)) = (stored["token"].as_str(), stored.get("secrets")) else {
         return Ok(Value::Null);
     };
-    // Entries written before the server was stored with them: the account file has it.
+    // Backfill server URL from account.json for entries stored before server was saved in the keyring.
     let server = match stored["server"].as_str() {
         Some(server) => Some(server.to_owned()),
         None => fs::read(ctx.data_dir.join(ACCOUNT_FILE))
@@ -254,7 +230,6 @@ fn session_restore(ctx: &Ctx) -> Result<Value, String> {
     };
     let Some(server) = server else { return Ok(Value::Null) };
     let reply = memo_native::call(json!({ "call": "open", "secrets": secrets }).to_string().as_bytes(), None);
-    // Unreadable keys: unlock with the password.
     let Some((0, opened, _)) = reply_parts(&reply) else { return Ok(Value::Null) };
     if stored["server"].is_null() {
         let _ = secrets_set(ctx, &json!({ "server": server, "token": token, "secrets": secrets }).to_string());
@@ -263,9 +238,6 @@ fn session_restore(ctx: &Ctx) -> Result<Value, String> {
     Ok(json!({ "user_id": opened["user_id"], "fingerprint": opened["fingerprint"] }))
 }
 
-/// The sign-in is complete: its token and keys become the session and go to the keyring.
-/// `{"stored": false}` without a keyring: the keys stay in memory, and the next start asks for the
-/// password.
 fn session_commit(ctx: &Ctx) -> Result<Value, String> {
     let pending = std::mem::take(&mut *ctx.pending.lock().expect("lock"));
     let (Some(server), Some(token), Some(secrets)) = (pending.server, pending.token, pending.secrets) else {
@@ -276,15 +248,12 @@ fn session_commit(ctx: &Ctx) -> Result<Value, String> {
     Ok(json!({ "stored": secrets_set(ctx, &stored).is_ok() }))
 }
 
-/// Forgets the token and the stored keys (lock, sign-out).
 fn session_clear(ctx: &Ctx) -> Result<(), String> {
     *ctx.session.lock().expect("lock") = None;
     *ctx.pending.lock().expect("lock") = Pending::default();
     secrets_delete(ctx)
 }
 
-/// The stored session (server, token, keys) as a JSON string, or `null`. `{"unavailable": "…"}`
-/// when there is no keyring to read.
 fn secrets_get(ctx: &Ctx) -> Result<Value, String> {
     match &ctx.secrets {
         Secrets::File(path) => match fs::read_to_string(path) {
@@ -349,7 +318,6 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
-/// The account file's JSON, or `null`.
 fn account_get(ctx: &Ctx) -> Result<Vec<u8>, String> {
     match fs::read(ctx.data_dir.join(ACCOUNT_FILE)) {
         Ok(bytes) => Ok(bytes),
@@ -358,7 +326,6 @@ fn account_get(ctx: &Ctx) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The device name the server shows in the device list.
 fn info() -> Value {
     #[cfg(unix)]
     let host = fs::read_to_string("/etc/hostname").unwrap_or_default();
@@ -375,7 +342,6 @@ struct SaveRequest {
     name: String,
 }
 
-/// Writes a file into the downloads folder without overwriting anything. Returns its path.
 fn save(ctx: &Ctx, body: &[u8]) -> Result<String, String> {
     let (request, data) = split(body)?;
     let r: SaveRequest = serde_json::from_slice(request).map_err(|e| e.to_string())?;
@@ -401,7 +367,6 @@ fn save(ctx: &Ctx, body: &[u8]) -> Result<String, String> {
     Err("too many files with this name".into())
 }
 
-/// Opens a link from a memo in the default browser. Only the schemes `memo_core::render` keeps.
 fn open(url: &str) -> Result<(), String> {
     let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default();
     if !["http", "https", "mailto"].contains(&scheme.as_str()) || url.chars().any(char::is_control) {

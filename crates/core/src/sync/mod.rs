@@ -1,5 +1,4 @@
-//! The client side of sync: local state, the store trait, the sync engine, local edits and
-//! sharing. See `docs/sync.md`.
+//! Client sync state, engine, local operations, and sharing (`docs/sync.md`).
 
 mod engine;
 mod local;

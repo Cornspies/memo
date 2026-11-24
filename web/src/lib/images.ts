@@ -1,6 +1,5 @@
-// Images before encryption (`docs/crypto.md#attachments`): memo-core checks the type and strips
-// metadata (`Clean`: WASM in the browser's worker, the Rust side on the desktop); the canvas applies
-// EXIF rotation, downscales, and makes thumbnails.
+// Client-side image prep (`docs/crypto.md#attachments`): `memo-core` validates types and strips
+// metadata; the canvas applies EXIF rotation, downscales, and builds thumbnails.
 
 const THUMB_SIDE = 512;
 /** Below this, the original doubles as its own thumbnail. */

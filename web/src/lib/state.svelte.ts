@@ -1,4 +1,4 @@
-// App-wide state: the session, sync status, notifications, the list filter and the route.
+// App state: session, sync status, toasts, list filter, and route.
 
 import { webBackend } from "./backend";
 import { nativeBackend, nativeTransport } from "./native";
@@ -6,7 +6,6 @@ import { nextDay } from "./format";
 import type { Backend, Has, MemoFilter, SavedFilter, Session, SyncEvent, SyncStatus } from "./types";
 import { BackendError } from "./types";
 
-/** The desktop app's (in its window, or `?ipc=http` against `memo-desktop --serve`), else the browser's. */
 const transport = nativeTransport();
 export const backend: Backend = transport ? nativeBackend(transport) : webBackend();
 
@@ -30,7 +29,7 @@ export const filter = $state({
   tag: null as string | null,
   archived: false,
   has: [] as Has[],
-  /** A day picked in the calendar (local midnight, Unix ms). */
+  /** Day picked in the calendar (local midnight, Unix ms). */
   day: null as number | null,
 });
 
@@ -42,7 +41,6 @@ export const QUICK_FILTERS: [Has, string][] = [
   ["code", "Code"],
 ];
 
-/** The list filter as the backend takes it. */
 export function listFilter(): MemoFilter {
   return {
     query: filter.query,
@@ -54,7 +52,7 @@ export function listFilter(): MemoFilter {
   };
 }
 
-/** Back to the whole list (the search stays). */
+/** Resets filter state, preserving the search query. */
 export function clearFilter(archived = false) {
   filter.archived = archived;
   filter.tag = null;
@@ -80,7 +78,7 @@ export function isSaved(saved: SavedFilter): boolean {
   );
 }
 
-/** `#/memo/<id>` or `#/settings`; anything else is the list. */
+/** Routes: `#/memo/<id>`, `#/settings`, or the list. */
 export const route = $state({ memo: null as string | null, settings: false });
 
 function parseRoute() {
@@ -108,49 +106,48 @@ export function dismiss(id: number) {
   if (index >= 0) app.toasts.splice(index, 1);
 }
 
-/** What to tell the user about a sync event, if anything. */
 function describe(event: SyncEvent): [Toast["kind"], string, string?] | null {
   switch (event.type) {
     case "reset":
-      return ["info", "The server asked for a full resync. Everything is up to date again."];
+      return ["info", "Full resync completed."];
     case "conflict":
-      return ["warning", "A memo was edited elsewhere at the same time. Choose what to keep.", event.memo_id];
+      return ["warning", "Conflicting edits on a memo.", event.memo_id];
     case "restored_copy":
       return [
         "warning",
         event.reason === "deleted"
-          ? "A memo you edited was deleted elsewhere. Your edit was saved as a new memo."
-          : "You lost access to a memo you edited. Your edit was saved as a new private memo.",
+          ? "A memo you edited was deleted elsewhere; your edit was saved as a new memo."
+          : "Access to an edited memo was revoked; your edit was saved as a private copy.",
         event.copy,
       ];
     case "delete_rejected":
-      return ["info", "A memo was not deleted because it changed elsewhere.", event.memo_id];
+      return ["info", "Memo was not deleted because it changed elsewhere.", event.memo_id];
     case "push_rejected":
       return [
         "danger",
         event.reason === "quota_exceeded"
-          ? "Your storage quota is full. Some changes stay on this device until you free up space."
+          ? "Storage quota full. Some changes remain local."
           : event.reason === "forbidden"
-            ? "You can no longer edit a memo. Your changes are kept here; save them as a copy."
-            : "The server refused a change.",
+            ? "Edit access lost. Save your local changes as a copy."
+            : "Server rejected a change.",
         event.memo_id,
       ];
     case "server_lost_data":
-      return ["info", "The server had an older copy of a memo. This device's version was sent back.", event.memo_id];
+      return ["info", "Server had older data for a memo; local copy was re-uploaded.", event.memo_id];
     case "cannot_decrypt":
-      return ["danger", "A memo cannot be decrypted.", event.memo_id];
+      return ["danger", "Cannot decrypt a memo.", event.memo_id];
     case "newer_format":
-      return ["warning", "A memo was saved by a newer app version. Update to edit it.", event.memo_id];
+      return ["warning", "Memo requires a newer app version to edit.", event.memo_id];
     case "key_rejected":
-      return ["danger", "A shared memo's key did not verify against its owner's key. It was not opened.", event.memo_id];
+      return ["danger", "Shared memo key failed verification.", event.memo_id];
     case "key_changed":
-      return ["danger", "The server presented a different key for one of your contacts. Check it before sharing."];
+      return ["danger", "A contact's key changed on the server. Verify before sharing."];
     case "pin_conflict":
-      return ["danger", "Two of your devices saw different keys for the same contact. Verify it."];
+      return ["danger", "Conflicting keys pinned for a contact across devices."];
     case "vault_newer_format":
-      return ["warning", "Your contact list was saved by a newer app version. Update the app."];
+      return ["warning", "Contact list requires a newer app version."];
     case "vault_undecryptable":
-      return ["danger", "Your contact list cannot be decrypted."];
+      return ["danger", "Cannot decrypt contact list."];
     case "rollback":
       return null;
   }
@@ -181,30 +178,29 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("focus", () => backend.poke());
 window.addEventListener("beforeunload", (event) => {
-  // The desktop app keeps unsynced changes on disk.
   if (app.sync.unsynced && !backend.native) event.preventDefault();
 });
 
 const MESSAGES: Record<string, string> = {
-  network: "The server cannot be reached.",
-  bad_url: "This is not a server address.",
+  network: "Cannot reach the server.",
+  bad_url: "Invalid server address.",
+  bad_server: "Invalid server address.",
   invalid_credentials: "Wrong username or password.",
-  invite_invalid: "This invite code is unknown, expired or already used.",
-  rate_limited: "Too many attempts. Wait a little and try again.",
-  recovery_key_invalid: "This recovery key is not valid. Check it for typos.",
-  key_changed: "This user's key differs from the one you saw before. Do not share until you have checked it with them.",
-  not_pinned: "A member's key is not known on this device yet. Sync and try again.",
-  unknown_member:
-    "The server lists a member you never shared this memo with. Remove them first; they get no key for it.",
-  read_only: "You cannot edit this memo.",
+  invite_invalid: "Invalid or expired invite code.",
+  rate_limited: "Too many attempts. Try again later.",
+  recovery_key_invalid: "Invalid recovery key. Check for typos.",
+  key_changed: "This user's key changed. Verify their fingerprint before sharing.",
+  not_pinned: "Contact key not synced yet. Sync and try again.",
+  unknown_member: "Server lists an unconfirmed member. Remove them first.",
+  read_only: "This memo is read-only.",
   in_conflict: "Resolve the conflict first.",
   not_owner: "Only the owner can do this.",
-  quota_exceeded: "Your storage quota is full.",
-  too_large: "This is too large.",
-  malformed: "This file is not a supported image (JPEG, PNG, WebP or GIF).",
-  bad_image: "This file is not a supported image (JPEG, PNG, WebP or GIF).",
+  quota_exceeded: "Storage quota full.",
+  too_large: "File is too large.",
+  malformed: "Unsupported image format (use JPEG, PNG, WebP, or GIF).",
+  bad_image: "Unsupported image format (use JPEG, PNG, WebP, or GIF).",
   decrypt: "Decryption failed.",
-  kdf_params: "The server sent unacceptable key derivation parameters.",
+  kdf_params: "Server sent invalid key derivation parameters.",
 };
 
 export function errorText(error: unknown, overrides: Record<string, string> = {}): string {

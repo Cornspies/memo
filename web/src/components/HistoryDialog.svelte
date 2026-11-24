@@ -31,7 +31,7 @@
     try {
       body = await backend.revision(memo.id, revision.version);
     } catch (e) {
-      error = errorText(e, { decrypt: "This version cannot be decrypted on this device." });
+      error = errorText(e, { decrypt: "Cannot decrypt this version." });
     }
   }
 
@@ -82,7 +82,7 @@
         </li>
       {/each}
     </ul>
-    <p class="muted small-text">Older versions are removed after a while, depending on the server's settings.</p>
+    <p class="muted small-text">Older versions are pruned by the server.</p>
   {/if}
 </Modal>
 

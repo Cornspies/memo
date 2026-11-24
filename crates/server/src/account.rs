@@ -91,8 +91,6 @@ pub async fn delete_me(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Deletes owned memos (members lose access), leaves shared ones, deletes the user's uploads,
-/// then the user. Blob files are removed by the next garbage collection.
 pub fn delete_user(tx: &Transaction, user: Uuid) -> ApiResult<()> {
     let owned: Vec<Uuid> = tx
         .prepare_cached("SELECT id FROM memos WHERE owner_id = ?1 AND deleted = 0")?

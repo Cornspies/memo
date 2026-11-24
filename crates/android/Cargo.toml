@@ -11,5 +11,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 memo-native = { path = "../native" }
-# Only the JNI type and function-table declarations; no dependencies of its own.
 jni-sys = "0.4"

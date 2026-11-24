@@ -1,14 +1,7 @@
-//! `memo-core` for the native clients: the Android app (over JNI, `crates/android`) and the
-//! desktop app (over Tauri IPC, `desktop/`). An app holds one account at a time, so the state
-//! (pending account flows, the unlocked account, its SQLite store and the running sync session) is
-//! a single global. The app does the HTTP and the key storage and passes bodies through.
+//! Native bridge for Android and desktop clients.
 //!
-//! Every call is [`call`]: a JSON request `{"call": "<name>", ...}` (see [`Request`]) plus optional
-//! bytes. The reply is one status byte (0 ok, 1 error), a big-endian `u32` length, that much JSON,
-//! then optional bytes. Errors are `{"code", "message"}`; codes are [`memo_core::Error::code`] or
-//! the bridge's own (`bad_request`, `locked`, `no_session`, `panic`, ...).
-//!
-//! Calls block: Argon2 takes about a second, so apps never call from their UI thread.
+//! Requests are JSON (`{"call": "<name>", ...}`) with optional binary data.
+//! Replies are `[status (0 ok, 1 err) | len:u32be | json | optional data]`.
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -51,7 +44,7 @@ impl From<memo_core::Error> for Fail {
 
 type Result<T, E = Fail> = std::result::Result<T, E>;
 
-/// A reply: JSON and, for calls that return bytes, the bytes.
+/// Reply JSON and optional trailing bytes.
 #[derive(Debug, Default)]
 pub struct Reply {
     pub json: Value,
@@ -66,8 +59,7 @@ fn bytes(data: Option<Vec<u8>>) -> Result<Reply> {
     Ok(Reply { json: json!(data.is_some()), data })
 }
 
-/// The keys a device keeps in the OS keystore to unlock without the password
-/// (`docs/crypto.md#account-flows`). The device token is Kotlin's.
+/// Keys persisted in the OS keystore; device token is stored separately by the host app.
 #[derive(Serialize, Deserialize)]
 pub struct Secrets {
     user_id: Uuid,
@@ -85,7 +77,6 @@ pub struct ThumbMeta {
 #[derive(Deserialize)]
 #[serde(tag = "call", rename_all = "snake_case")]
 pub enum Request {
-    /// Once per process: where the databases live.
     Init {
         dir: PathBuf,
     },
@@ -93,31 +84,26 @@ pub enum Request {
     PasswordProblem {
         password: String,
     },
-    /// `memo_core::render::Block[]`.
     Render {
         body: String,
     },
-    /// Safe HTML (`memo_core::render::to_html`), for web views.
     RenderHtml {
         body: String,
     },
-    /// Data: an image. Returns `{mime, width, height, orientation}` and the cleaned bytes.
+    /// Data: image bytes. Returns `{mime, width, height, orientation}` and cleaned bytes.
     CleanImage,
-    /// Data: decrypted bytes. Whether they may be shown inline as `mime` (`docs/crypto.md#attachments`).
+    /// Data: decrypted bytes. Checks if bytes match `mime` and are safe to display inline.
     Renderable {
         mime: String,
     },
 
-    /// Slow. Returns `{request, recovery_key}`; send the request to `POST /auth/register`.
     RegisterStart {
         password: String,
         username: String,
         invite: String,
         device: DeviceInfo,
     },
-    /// After the `201`. Opens the account; returns [`Opened`].
     RegisterFinish,
-    /// Slow. Returns the body of `POST /auth/login`.
     LoginStart {
         password: String,
         prelogin: PreloginResponse,
@@ -127,25 +113,20 @@ pub enum Request {
     LoginFinish {
         response: LoginResponse,
     },
-    /// Returns the body of `POST /auth/recover`.
     RecoverStart {
         recovery_key: String,
         username: String,
     },
-    /// Slow. Returns `{request, recovery_key}` for `POST /auth/recover/complete`.
     RecoverComplete {
         response: RecoverResponse,
         new_password: String,
         device: DeviceInfo,
     },
     RecoverFinish,
-    /// Unlocks with the keys from the keystore.
     Open {
         secrets: Secrets,
     },
-    /// Forgets the keys in memory; the database stays.
     Close,
-    /// Closes and deletes the account's database (logout).
     Forget {
         user_id: Uuid,
     },
@@ -153,11 +134,9 @@ pub enum Request {
     SyncStart {
         now: i64,
     },
-    /// Returns the next request body, or `null` when the session is done.
     SyncHandle {
         response: SyncResponse,
     },
-    /// Returns the session's events.
     SyncFinish,
     PendingUploads,
     Blob {
@@ -168,12 +147,10 @@ pub enum Request {
         attachment_id: Uuid,
         kind: AttachmentKind,
     },
-    /// Data: a downloaded envelope.
     PutBlob {
         attachment_id: Uuid,
         kind: AttachmentKind,
     },
-    /// Returns the bytes freed.
     TrimBlobs {
         budget: u64,
     },
@@ -183,11 +160,9 @@ pub enum Request {
         filter: MemoFilter,
     },
     TagCounts,
-    /// Creation times of the memos in the main list, for the calendar.
     Activity,
     Stats,
     SavedFilters,
-    /// Saves the query, tag and quick filters of `filter`; returns the new filter's id.
     SaveFilter {
         name: String,
         filter: MemoFilter,
@@ -198,7 +173,7 @@ pub enum Request {
     MemoDetail {
         memo_id: Uuid,
     },
-    /// Decrypted bytes, or `false` and no bytes if the blob is not cached yet.
+    /// Returns decrypted bytes, or `false` with no bytes if not cached.
     Attachment {
         memo_id: Uuid,
         attachment_id: Uuid,
@@ -237,7 +212,7 @@ pub enum Request {
         memo_id: Uuid,
         now: i64,
     },
-    /// Data: the cleaned original, then the thumbnail if `thumb` is set. Returns the attachment id.
+    /// Data: cleaned original followed by thumbnail (if `thumb` is set). Returns attachment id.
     AddAttachment {
         memo_id: Uuid,
         mime: String,
@@ -278,21 +253,18 @@ pub enum Request {
         user_id: Uuid,
     },
 
-    /// Slow (Argon2 twice). Returns the body of `POST /auth/password`.
     PasswordChange {
         current_password: String,
         prelogin: PreloginResponse,
         new_password: String,
         revoke_other_devices: bool,
     },
-    /// Slow. Returns the body of `DELETE /me`.
     DeleteAccount {
         password: String,
         prelogin: PreloginResponse,
     },
 }
 
-/// What opening an account returns: who it is, and the keys to put in the keystore.
 #[derive(Serialize)]
 struct Opened {
     user_id: Uuid,
@@ -310,7 +282,6 @@ enum Pending {
 struct Client {
     account: UnlockedAccount,
     store: SqliteStore,
-    /// The list views, kept between calls until the store changes.
     views: Views,
     session: Option<SyncSession>,
     revokes: Vec<PreparedRevoke>,
@@ -325,12 +296,10 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
-/// Handles one encoded request (see the crate docs).
 pub fn call(request: &[u8], data: Option<&[u8]>) -> Vec<u8> {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let request: Request = serde_json::from_slice(request).map_err(|e| Fail::new("bad_request", e))?;
-        // A panic in an earlier call poisons the lock; the state is still consistent at call
-        // boundaries (the store rolls back its own transactions).
+        // Recover poisoned lock; SQLite transactions roll back on panic so state stays consistent.
         let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
         handle(state.get_or_insert_with(State::default), request, data)
     }));
@@ -632,7 +601,6 @@ fn open(state: &mut State, account: UnlockedAccount) -> Result<Reply> {
     reply(opened)
 }
 
-/// The databases hold decrypted memos and their keys: the directory is for this user only.
 fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -647,7 +615,6 @@ fn kdf_config(salt: Salt, params: KdfParams) -> KdfConfig {
     KdfConfig { salt, params }
 }
 
-/// The password keys for the KDF parameters in a prelogin response (bounds checked).
 fn password_keys(password: &str, prelogin: &PreloginResponse) -> Result<PasswordKeys> {
     Ok(memo_core::derive_password_keys(password, &prelogin.kdf.salt, prelogin.kdf.params)?)
 }

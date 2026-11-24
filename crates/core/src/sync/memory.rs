@@ -1,4 +1,4 @@
-//! An in-memory [`Store`]: the web client's store (online-only) and the one tests use.
+//! In-memory [`Store`] used by the web client and unit tests.
 
 use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 
@@ -18,20 +18,17 @@ struct Data {
     blobs: BTreeMap<(Uuid, AttachmentKind), Blob>,
 }
 
-/// An envelope, shared so that a snapshot does not copy the images, and when it was last read.
 #[derive(Clone, Debug)]
 struct Blob {
     envelope: Arc<[u8]>,
     used: Cell<u64>,
 }
 
-/// Transactions snapshot the records on `begin`; fine for the sizes a browser tab holds.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryStore {
     data: Data,
     snapshot: Option<Box<Data>>,
     generation: u64,
-    /// Counts blob reads and writes, to order them by last use.
     clock: Cell<u64>,
 }
 
@@ -40,8 +37,7 @@ impl MemoryStore {
         Self::default()
     }
 
-    /// Evicts cached blobs, least recently used first, until they take at most `budget` bytes.
-    /// Blobs of attachments with a pending upload stay and do not count. Returns the bytes freed.
+    /// Evicts cached blobs (LRU first) down to `budget` bytes, skipping blobs with pending uploads.
     pub fn trim_blobs(&mut self, budget: u64) -> u64 {
         let attachments = &self.data.attachments;
         let uploading = |id: &Uuid| attachments.get(id).is_some_and(|a| a.upload_original || a.upload_thumbnail);

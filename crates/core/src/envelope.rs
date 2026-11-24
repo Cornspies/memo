@@ -1,4 +1,4 @@
-//! The symmetric envelope used for every ciphertext. See `docs/crypto.md#symmetric-envelope`.
+//! Symmetric ciphertext envelope (`docs/crypto.md#symmetric-envelope`).
 //!
 //! ```text
 //! envelope = 0x01 || nonce:[24] || ciphertext || tag:[16]
@@ -27,7 +27,7 @@ pub enum AttachmentKind {
     Thumbnail = 1,
 }
 
-/// What a ciphertext is for. Becomes the AAD, so a ciphertext only opens in its own context.
+/// Domain separation context (AAD) so ciphertexts only open in their intended context.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Purpose {
     AccountKey { user_id: Uuid },

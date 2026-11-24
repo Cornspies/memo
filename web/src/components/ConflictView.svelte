@@ -29,14 +29,11 @@
 </script>
 
 <div class="conflict">
-  <p class="notice warning">
-    This memo was changed on this device and elsewhere at the same time, in the same place. Nothing is
-    lost: choose which version to keep, or combine them.
-  </p>
+  <p class="notice warning">Conflicting edits to this memo. Choose a version to keep or merge them.</p>
   {#if merging}
     <textarea class="merge mono" bind:value={merged}></textarea>
     <div class="row">
-      <button class="primary" disabled={busy} onclick={() => resolve(merged)}>Save combined version</button>
+      <button class="primary" disabled={busy} onclick={() => resolve(merged)}>Save merged</button>
       <button onclick={() => (merging = false)}>Back</button>
     </div>
   {:else}
@@ -52,7 +49,7 @@
         <button class="primary" disabled={busy} onclick={() => resolve(theirs.body)}>Keep this version</button>
       </section>
     </div>
-    <button onclick={startMerge}>Combine both by hand</button>
+    <button onclick={startMerge}>Merge manually</button>
   {/if}
 </div>
 

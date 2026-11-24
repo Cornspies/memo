@@ -1,5 +1,4 @@
-//! `POST /api/v1/sync`. See `docs/sync.md`; the in-memory server in `memo-core`'s sync tests
-//! implements the same rules.
+//! `POST /api/v1/sync` (`docs/sync.md`).
 
 use axum::{Json, extract::State};
 use memo_core::{
@@ -33,7 +32,7 @@ pub async fn sync(
     }
     let user = session.user_id;
     if request.push.is_empty() {
-        // Nothing to write: a reader does it, and the writer stays free for others.
+        // Read-only sync avoids taking the writer lock.
         return app.db.read(move |conn| pull_only(conn, user, &request)).await.map(Json);
     }
     let limits = app.config.limits.clone();
@@ -61,7 +60,6 @@ fn pull_only(conn: &Connection, user: Uuid, request: &SyncRequest) -> ApiResult<
     pull(&snapshot, user, request.cursor, epoch, Vec::new())
 }
 
-/// The epoch, and whether the client's epoch or cursor no longer fit this database.
 fn epoch_and_reset(conn: &Connection, user: Uuid, request: &SyncRequest) -> ApiResult<(String, bool)> {
     let epoch = db::epoch(conn)?;
     let purged_through: u64 =
@@ -81,10 +79,9 @@ fn reset_response(epoch: String) -> SyncResponse {
     SyncResponse { results: vec![], changes: vec![], cursor: 0, epoch, more: false, reset: true }
 }
 
-/// The page of changes after `cursor`.
 fn pull(conn: &Connection, user: Uuid, cursor: u64, epoch: String, results: Vec<OpResult>) -> ApiResult<SyncResponse> {
     let mut changes = Vec::new();
-    // A full sync starts with the vault, so clients know their pins before verifying keys.
+    // Initial sync emits the vault first so contact pins exist before key verification.
     if cursor == 0
         && let Some(seq) = conn
             .query_row(
@@ -134,8 +131,6 @@ fn change_size(change: &Change) -> usize {
 
 // ---- Rendering current state ----
 
-/// The current state of an entity in the user's log. `None` for a live memo, or an attachment of
-/// one, that the user is not a member of: nothing of it is sent.
 pub fn render(conn: &Connection, user: Uuid, seq: u64, entity: Entity, id: Uuid) -> ApiResult<Option<Change>> {
     Ok(Some(match entity {
         Entity::Memo => match render_memo(conn, user, seq, id)? {
@@ -481,8 +476,6 @@ pub fn insert_revision(
     Ok(())
 }
 
-/// Tombstones a memo: drops content, revisions and access, deletes its attachments, and tells
-/// every former member.
 pub fn delete_memo(tx: &Transaction, memo_id: Uuid) -> ApiResult<()> {
     let now = now_ms();
     let former = db::members_of(tx, memo_id)?;
@@ -509,7 +502,6 @@ pub fn delete_memo(tx: &Transaction, memo_id: Uuid) -> ApiResult<()> {
     Ok(())
 }
 
-/// Version and key version of a memo the caller can see, for the REST endpoints.
 pub(crate) fn visible_memo(conn: &Connection, memo_id: Uuid, user: Uuid) -> ApiResult<(Uuid, u64, u32, Permission)> {
     let (owner, version, key_version, deleted) = memo_row(conn, memo_id)?.ok_or_else(ApiError::not_found)?;
     let permission = db::permission(conn, memo_id, user)?.ok_or_else(ApiError::not_found)?;

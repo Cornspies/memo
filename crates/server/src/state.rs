@@ -1,4 +1,4 @@
-//! Shared server state and the data directory layout (`docs/server.md#storage-layout`).
+//! Server state and data directory layout (`docs/server.md#storage-layout`).
 
 use std::{
     fs,
@@ -56,8 +56,6 @@ pub fn db_path(data_dir: &Path) -> PathBuf {
     data_dir.join("memo.db")
 }
 
-/// Creates the directory, and its missing parents, for the server's user only. One that exists
-/// keeps its mode.
 pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -66,8 +64,6 @@ pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
-/// Creates an empty file for the server's user only, for SQLite to fill: its `-wal` and `-shm`
-/// files take the database's mode. A file that exists is left alone.
 pub fn create_private_file(path: &Path) -> std::io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -79,8 +75,7 @@ pub fn create_private_file(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// `blobs/<last 2 hex chars>/<id>.orig|.thumb`. The last characters, because UUIDv7 starts with
-/// a timestamp.
+/// Sharded by the last 2 hex chars since UUIDv7 starts with a timestamp.
 pub fn blob_path(data_dir: &Path, id: Uuid, kind: AttachmentKind) -> PathBuf {
     let hex = id.simple().to_string();
     let ext = match kind {

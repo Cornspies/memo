@@ -65,9 +65,8 @@
     }
   }
 
-  /** The memo just created opens in the editor. Once another one is open, it opens like any other. */
+  /** Newly created memo ID that opens in edit mode until route changes. */
   let newId = $state<string | null>(null);
-  // Only on route changes: newMemo sets newId before the hash, and with it the route, changes.
   $effect(() => {
     const open = route.memo;
     untrack(() => {
@@ -204,7 +203,7 @@
         <MemoPane id={route.memo} startEditing={route.memo === newId} />
       {/key}
     {:else}
-      <div class="center muted">Select a memo, or create one.</div>
+      <div class="center muted">No memo selected.</div>
     {/if}
   </main>
 </div>
@@ -212,7 +211,7 @@
 {#if saving !== null}
   <Modal title="Save filter" onclose={() => (saving = null)}>
     <form onsubmit={save}>
-      <p class="muted small-text">Shows up in the sidebar, on all your devices. {describe}</p>
+      <p class="muted small-text">{describe}</p>
       <label class="field">
         <span>Name</span>
         <!-- svelte-ignore a11y_autofocus -->

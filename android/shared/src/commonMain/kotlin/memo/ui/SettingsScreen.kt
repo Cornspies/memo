@@ -142,7 +142,7 @@ fun SettingsScreen(app: AppState, session: Session.Unlocked) {
                     )
                 }
             }
-            Muted("On this device. System follows the phone's setting.")
+            Muted("Applies to this device only.")
 
             stats?.let { s ->
                 Section("Statistics")
@@ -167,18 +167,18 @@ fun SettingsScreen(app: AppState, session: Session.Unlocked) {
                         }
                     }
                 }
-                s.since?.let { Muted("The oldest memo in the list is from ${app.platform.date(it)}.") }
+                s.since?.let { Muted("Oldest memo: ${app.platform.date(it)}") }
             }
 
             Section("Your key fingerprint")
-            Muted("People you share with can compare this with what their app shows for you, to be sure nobody is in between.")
+            Muted("Share this fingerprint to verify your key with other users.")
             Text(session.fingerprint, fontFamily = FontFamily.Monospace)
 
             Section("Images")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Downscale large images")
-                    Muted("Attach photos at most 2560 pixels wide. Saves space and data.")
+                    Muted("Resize photos to 2560 px max.")
                 }
                 Switch(downscale, {
                     downscale = it
@@ -211,7 +211,7 @@ fun SettingsScreen(app: AppState, session: Session.Unlocked) {
             passwordError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Password("Current password", current) { current = it }
             Password("New password", next) { next = it }
-            Password("Repeat the new password", repeat) { repeat = it }
+            Password("Confirm new password", repeat) { repeat = it }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(revokeOthers, { revokeOthers = it })
                 Text("Sign out all other devices")
@@ -239,7 +239,7 @@ fun SettingsScreen(app: AppState, session: Session.Unlocked) {
             }
 
             Section("Export")
-            Muted("All your memos as Markdown files with their images, in a ZIP file.")
+            Muted("Download all memos and images as a ZIP file.")
             OutlinedButton({
                 exporting = true
                 app.scope.launch {
@@ -255,10 +255,10 @@ fun SettingsScreen(app: AppState, session: Session.Unlocked) {
             }, enabled = !exporting) { Text(if (exporting) "Exporting…" else "Export memos") }
 
             Section("Sign out")
-            Muted("Signing out removes your memos from this device. They stay on the server and your other devices.")
+            Muted("Removes local memos from this device.")
             if (sync.unsynced) {
                 Text(
-                    "Some changes are not synced yet. They are lost if you sign out now.",
+                    "Unsynced changes will be lost if you sign out now.",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -267,8 +267,7 @@ fun SettingsScreen(app: AppState, session: Session.Unlocked) {
 
             Section("Delete account")
             Text(
-                "Deletes your account, every memo you own (also for the people you shared them with) and all your " +
-                    "images. This cannot be undone.",
+                "Permanently deletes your account, owned memos, and images.",
                 style = MaterialTheme.typography.bodySmall,
             )
             deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -303,7 +302,7 @@ fun SettingsScreen(app: AppState, session: Session.Unlocked) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Sign out ${device.name}?") },
-            text = { Text("Unsynced changes on it are lost.") },
+            text = { Text("Unsynced changes on it will be lost.") },
             confirmButton = {
                 TextButton({
                     removing = null
@@ -323,9 +322,9 @@ fun SettingsScreen(app: AppState, session: Session.Unlocked) {
             text = {
                 Text(
                     if (sync.unsynced) {
-                        "Changes not synced yet are lost."
+                        "Unsynced changes will be lost."
                     } else {
-                        "Your memos are removed from this device."
+                        "Local memos on this device will be removed."
                     },
                 )
             },

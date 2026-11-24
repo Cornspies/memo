@@ -35,17 +35,17 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <dialog bind:this={dialog} {onclose} onclick={() => dialog.close()}>
   {#if failed}
-    <p class="message">The image could not be loaded.</p>
+    <p class="message">Failed to load image.</p>
   {:else if loaded === undefined}
     <p class="message">Loading…</p>
   {:else if loaded === null}
-    <p class="message">This image has not been uploaded yet.</p>
+    <p class="message">Image not uploaded yet.</p>
   {:else if loaded.renderable}
     <img src={loaded.url} alt="" width={attachment.width} height={attachment.height} />
   {:else}
     <p class="message">
-      The decrypted file is not a valid {attachment.mime} image, so it is not shown.
-      <a href={loaded.url} download="attachment.bin" onclick={save}>Download it ({size(attachment.size)})</a>
+      Invalid {attachment.mime} image.
+      <a href={loaded.url} download="attachment.bin" onclick={save}>Download ({size(attachment.size)})</a>
     </p>
   {/if}
 </dialog>

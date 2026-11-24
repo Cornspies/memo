@@ -1,5 +1,4 @@
-//! Shared types, crypto, merge and sync logic for all memo clients and the server.
-//! See `docs/` for the specification this crate implements; `docs/crypto.md` in particular.
+//! Shared types, cryptography, merging, and sync logic (`docs/`).
 
 mod account;
 pub mod api;

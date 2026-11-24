@@ -1,6 +1,4 @@
-//! Image checks before encryption (`docs/crypto.md#attachments`): the type comes from the magic
-//! bytes, metadata is removed without re-encoding, and the EXIF orientation is reported so the client
-//! can re-encode with the rotation applied when it is not 1.
+//! Image validation, dimension/orientation reading, and metadata stripping (`docs/crypto.md#attachments`).
 
 use crate::{Error, Result};
 
@@ -13,7 +11,6 @@ pub enum ImageType {
 }
 
 impl ImageType {
-    /// Detects an allowed type from the first bytes. Anything else is `None`.
     pub fn sniff(bytes: &[u8]) -> Option<Self> {
         if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
             Some(Self::Jpeg)
@@ -42,7 +39,6 @@ impl ImageType {
     }
 }
 
-/// Whether decrypted bytes may be rendered inline as `mime` (allowlisted, and the bytes agree).
 pub fn renderable_as(bytes: &[u8], mime: &str) -> bool {
     ImageType::sniff(bytes).is_some_and(|t| t.mime() == mime)
 }
@@ -52,14 +48,12 @@ pub struct CleanImage {
     pub kind: ImageType,
     pub width: u32,
     pub height: u32,
-    /// EXIF orientation, 1 to 8. When it is not 1 the client re-encodes with the rotation applied
-    /// (which also drops metadata) instead of using `bytes`.
+    /// EXIF orientation (1..=8); clients re-encode to normalize orientation when != 1.
     pub orientation: u16,
-    /// The image without EXIF, XMP, IPTC, comments or PNG text chunks.
+    /// Image bytes stripped of EXIF, XMP, IPTC, comments, and PNG text chunks.
     pub bytes: Vec<u8>,
 }
 
-/// Checks the type, reads the dimensions and orientation, and strips metadata.
 pub fn clean_image(bytes: &[u8]) -> Result<CleanImage> {
     let kind = ImageType::sniff(bytes).ok_or(Error::Malformed("image: not a JPEG, PNG, WebP or GIF"))?;
     let (bytes, size, orientation) = match kind {

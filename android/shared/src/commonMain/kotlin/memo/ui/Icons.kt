@@ -12,8 +12,6 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
-// A handful of line icons, so the app does not need an icon library.
-
 private fun icon(name: String, width: Float = 2f, draw: PathBuilder.() -> Unit): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
         path(
@@ -104,7 +102,6 @@ object Icons {
         moveTo(16f, 3f)
         lineTo(16f, 7f)
     }
-    /** Two chain links. */
     val Link = icon("link") {
         moveTo(10f, 14f)
         lineTo(14f, 10f)

@@ -18,9 +18,7 @@ const PAD_BLOCK: usize = 256;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoPayload {
     pub v: u32,
-    /// CommonMark. Images are referenced as `attachment:<id>`.
     pub body: String,
-    /// Client clock at the time of the edit; display only.
     pub edited_at: i64,
     #[serde(default)]
     pub attachments: Vec<AttachmentRef>,
@@ -31,7 +29,6 @@ impl MemoPayload {
         Self { v: MEMO_PAYLOAD_VERSION, body: body.into(), edited_at, attachments: Vec::new() }
     }
 
-    /// `false` for payloads written by a newer client: show them read-only, never rewrite them.
     pub fn is_editable(&self) -> bool {
         self.v <= MEMO_PAYLOAD_VERSION
     }
@@ -42,7 +39,6 @@ pub struct AttachmentRef {
     pub id: Uuid,
     pub key: AttachmentKey,
     pub mime: String,
-    /// Plaintext size of the original, in bytes.
     pub size: u64,
     pub width: u32,
     pub height: u32,
@@ -63,8 +59,7 @@ pub struct VaultPayload {
     pub contacts: BTreeMap<Uuid, Contact>,
     #[serde(default)]
     pub settings: serde_json::Map<String, serde_json::Value>,
-    /// For memos the user owns: who they shared each one with. What a revocation trusts instead of
-    /// the server's member list.
+    /// Owned memo share recipients; used as the source of truth during revocation.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shares: BTreeMap<Uuid, BTreeSet<Uuid>>,
 }
@@ -95,8 +90,6 @@ pub(crate) fn encode_memo(payload: &MemoPayload) -> Result<Zeroizing<Vec<u8>>> {
     encode(payload)
 }
 
-/// Payloads from newer clients still decode as long as their shape is compatible; callers check
-/// [`MemoPayload::is_editable`].
 pub(crate) fn decode_memo(plaintext: &[u8]) -> Result<MemoPayload> {
     decode(plaintext, MEMO_PAYLOAD_VERSION, "memo payload")
 }
@@ -108,8 +101,7 @@ pub(crate) fn encode_vault(payload: &VaultPayload) -> Result<Zeroizing<Vec<u8>>>
     encode(payload)
 }
 
-/// Unlike memos, a vault from a newer client is not decoded at all: it would be rewritten on the
-/// next contact pin and lose data.
+/// Rejects newer vault versions completely so older clients never rewrite and drop newer fields.
 pub(crate) fn decode_vault(plaintext: &[u8]) -> Result<VaultPayload> {
     let vault: VaultPayload = decode(plaintext, VAULT_PAYLOAD_VERSION, "vault payload")?;
     if vault.v > VAULT_PAYLOAD_VERSION {

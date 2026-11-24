@@ -4,7 +4,6 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
-    /// Wrong key, tampered ciphertext or mismatched context. Deliberately carries no detail.
     #[error("decryption failed")]
     Decrypt,
     #[error("unsupported envelope format {0:#04x}")]
@@ -17,7 +16,7 @@ pub enum Error {
     PasswordTooShort,
     #[error("recovery key is not valid")]
     RecoveryKeyInvalid,
-    #[error("recovery key checksum mismatch (typo?)")]
+    #[error("invalid recovery key checksum")]
     RecoveryKeyChecksum,
     #[error("private key does not match the public key")]
     KeyMismatch,
@@ -31,21 +30,18 @@ pub enum Error {
     ReadOnly,
     #[error("the memo has an unresolved conflict")]
     InConflict,
-    /// The server presented a different public key than the one pinned for this user.
     #[error("public key of user {0} changed")]
     KeyChanged(uuid::Uuid),
     #[error("no pinned public key for user {0}")]
     NotPinned(uuid::Uuid),
-    /// The server lists a member the owner's vault has no share record for.
-    #[error("user {0} is listed as a member, but this account never shared the memo with them")]
+    #[error("unconfirmed member {0}")]
     UnknownMember(uuid::Uuid),
-    /// Returned by [`crate::Store`] implementations.
     #[error("local store: {0}")]
     Store(String),
 }
 
 impl Error {
-    /// A stable name for clients to branch on (the bridges hand it to the UI).
+    /// Stable error code for client bridges.
     pub fn code(&self) -> &'static str {
         use Error::*;
         match self {

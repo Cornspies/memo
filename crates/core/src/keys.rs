@@ -1,5 +1,4 @@
-//! Key types. Every secret is a distinct type so one role's key cannot be passed where another
-//! is expected, and all of them zeroize on drop and never print their contents.
+//! Typed secret keys (zeroized on drop, redacted in `Debug`) and X25519 key pairs.
 
 use std::fmt;
 
@@ -89,38 +88,16 @@ macro_rules! generate {
     };
 }
 
-secret_key!(
-    /// Sent to the server as the login credential. Derived from the password.
-    AuthKey
-);
-secret_key!(
-    /// Wraps the account key. Derived from the password, never leaves the device.
-    MasterKey
-);
-secret_key!(
-    /// Sent to the server to prove possession of the recovery key.
-    RecoveryAuthKey
-);
-secret_key!(
-    /// Wraps the recovery copy of the account key.
-    RecoveryWrapKey
-);
-secret_key!(
-    /// Random per user, permanent. Protects the private key and the vault.
-    AccountKey
-);
-secret_key!(
-    /// Random per memo and `key_version`.
-    MemoKey
-);
-secret_key!(
-    /// Random per attachment; stored inside the memo payload.
-    AttachmentKey
-);
+secret_key!(AuthKey);
+secret_key!(MasterKey);
+secret_key!(RecoveryAuthKey);
+secret_key!(RecoveryWrapKey);
+secret_key!(AccountKey);
+secret_key!(MemoKey);
+secret_key!(AttachmentKey);
 
 generate!(AccountKey, MemoKey, AttachmentKey);
 
-/// A user's X25519 public key.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublicKey([u8; 32]);
 
@@ -138,7 +115,7 @@ impl PublicKey {
         <Kem as hpke::Kem>::PublicKey::from_bytes(&self.0).expect("32 bytes is a valid X25519 public key")
     }
 
-    /// False for a low-order point: no key can be wrapped to it (the key agreement yields zero).
+    /// Returns `false` for low-order points where key agreement produces zero.
     pub fn is_usable(&self) -> bool {
         Kem::encap_with_rng(&self.to_hpke(), None, &mut os_rng()).is_ok()
     }
@@ -163,7 +140,6 @@ impl<'de> Deserialize<'de> for PublicKey {
     }
 }
 
-/// A user's X25519 key pair. The private half zeroizes on drop (inside `x25519-dalek`).
 #[derive(Clone)]
 pub struct UserKeyPair {
     secret: <Kem as hpke::Kem>::PrivateKey,
@@ -181,7 +157,6 @@ impl UserKeyPair {
         Self { secret, public }
     }
 
-    /// Rebuilds a key pair from its private half, recomputing the public key.
     pub fn from_secret_bytes(bytes: &[u8]) -> Result<Self> {
         let secret =
             <Kem as hpke::Kem>::PrivateKey::from_bytes(bytes).map_err(|_| Error::Malformed("private key length"))?;

@@ -1,5 +1,4 @@
-// A minimal WebDriver BiDi client for headless Firefox: just what run.ts needs, so the tests
-// need no browser-automation dependency.
+// Minimal WebDriver BiDi client for headless Firefox.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 

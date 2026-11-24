@@ -70,8 +70,6 @@ impl Default for Retention {
 }
 
 impl Config {
-    /// Reads `path`, or [`DEFAULT_PATH`] if it exists, or uses the defaults; then applies the
-    /// environment.
     pub fn load(path: Option<&Path>) -> Result<Self, String> {
         let path =
             path.map(Path::to_path_buf).or_else(|| Path::new(DEFAULT_PATH).exists().then(|| DEFAULT_PATH.into()));
@@ -141,19 +139,16 @@ impl Config {
         Ok(())
     }
 
-    /// Cookies get `Secure` unless the server is reached over plain http (local testing).
     pub fn secure_cookies(&self) -> bool {
         self.public_url.starts_with("https://")
     }
 
-    /// Whether a browser `Origin` is this server's: the public URL, or for a loopback public URL
-    /// any loopback name for it (`localhost`, `127.0.0.1`, `[::1]`) with the same scheme and port.
+    /// Matches `public_url`, or any loopback hostname (`localhost`, `127.0.0.1`, `[::1]`) on the same scheme/port.
     pub fn origin_allowed(&self, origin: &str) -> bool {
         origin == self.public_url || loopback(origin).is_some_and(|o| Some(o) == loopback(&self.public_url))
     }
 }
 
-/// A loopback origin with its host written as `localhost`; `None` for any other origin.
 fn loopback(origin: &str) -> Option<String> {
     let (scheme, rest) = origin.split_once("://")?;
     let (host, port) = match rest.find(']') {

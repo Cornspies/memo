@@ -2,7 +2,6 @@ use serde_json::{Value, json};
 
 use super::call;
 
-/// Decodes a reply: `Ok((json, bytes))` or `Err(code)`.
 fn send(request: Value, data: Option<&[u8]>) -> Result<(Value, Vec<u8>), String> {
     let reply = call(request.to_string().as_bytes(), data);
     let len = u32::from_be_bytes(reply[1..5].try_into().unwrap()) as usize;
@@ -17,7 +16,6 @@ fn ok(request: Value) -> Value {
     send(request.clone(), None).unwrap_or_else(|code| panic!("{request}: {code}")).0
 }
 
-/// The global state makes this one sequential scenario.
 #[test]
 fn calls() {
     let dir = std::env::temp_dir().join(format!("memo-android-{}", uuid::Uuid::now_v7()));
@@ -28,7 +26,6 @@ fn calls() {
     assert!(ok(json!({ "call": "password_problem", "password": "short" })).is_string());
     ok(json!({ "call": "init", "dir": dir }));
 
-    // Registration: the server's 201 is Kotlin's business; finishing opens the account.
     let started = ok(json!({
         "call": "register_start", "password": "correct horse battery staple",
         "username": " alice ", "invite": "code", "device": device,
@@ -52,13 +49,11 @@ fn calls() {
     assert_eq!(blocks[0]["items"][0]["task"], json!({ "checked": true, "offset": 2 }));
     assert!(ok(json!({ "call": "has_unsynced" })).as_bool().unwrap());
 
-    // A sync session starts with the dirty memo in its push.
     let request = ok(json!({ "call": "sync_start", "now": 3 }));
     assert_eq!(request["push"][0]["op"], "memo.put");
     assert_eq!(request["push"][0]["id"], id);
     assert_eq!(ok(json!({ "call": "sync_finish" })), json!([]));
 
-    // An image: the original and the thumbnail travel in one buffer.
     let (meta, cleaned) = send(json!({ "call": "clean_image" }), Some(&png())).unwrap();
     assert_eq!((meta["mime"].as_str(), meta["width"].as_u64()), (Some("image/png"), Some(1)));
     assert_eq!(send(json!({ "call": "renderable", "mime": "image/png" }), Some(&cleaned)).unwrap().0, json!(true));
@@ -77,7 +72,6 @@ fn calls() {
     let (found, bytes) = send(request, None).unwrap();
     assert_eq!((found, bytes), (json!(true), cleaned));
 
-    // Locking forgets the keys; the keystore's secrets open the same database again.
     ok(json!({ "call": "close" }));
     assert_eq!(send(json!({ "call": "memo_detail", "memo_id": id }), None), Err("locked".into()));
     let reopened = ok(json!({ "call": "open", "secrets": opened["secrets"] }));
@@ -93,7 +87,7 @@ fn calls() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A 1×1 PNG; CRCs are not checked (see memo-core's image tests).
+/// 1x1 PNG; CRCs are not checked.
 fn png() -> Vec<u8> {
     let chunk = |kind: &[u8; 4], data: &[u8]| [&(data.len() as u32).to_be_bytes()[..], kind, data, &[0; 4]].concat();
     [

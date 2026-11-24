@@ -22,7 +22,7 @@ import memo.ui.ThumbRef
 import org.json.JSONArray
 import org.json.JSONObject
 
-// JSON from memo-core and the API into the UI's models.
+// JSON decoders for `memo-core` and API responses.
 
 fun JSONObject.str(key: String): String? = if (isNull(key)) null else getString(key)
 

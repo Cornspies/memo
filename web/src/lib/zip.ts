@@ -1,5 +1,4 @@
-// A minimal ZIP writer (stored, no compression) for the export. Images are already compressed and
-// Markdown is small, so deflate would gain little.
+// Uncompressed (stored) ZIP writer for exports.
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);

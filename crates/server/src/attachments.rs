@@ -1,5 +1,4 @@
-//! Attachment blobs (`docs/api.md#attachments`). Uploads stream to `tmp/` while hashing, are
-//! fsynced and renamed into `blobs/`, and only then is the database row committed.
+//! Encrypted attachment blob upload and download (`docs/api.md#attachments`).
 
 use std::path::{Path as FsPath, PathBuf};
 
@@ -25,7 +24,6 @@ use crate::{
     sync::visible_memo,
 };
 
-/// Bytes read from a blob at a time. Each read is a trip to the blocking thread pool.
 const DOWNLOAD_CHUNK: usize = 64 * 1024;
 
 fn parse_kind(kind: &str) -> ApiResult<AttachmentKind> {
@@ -36,7 +34,6 @@ fn parse_kind(kind: &str) -> ApiResult<AttachmentKind> {
     }
 }
 
-/// Column names for one kind.
 fn columns(kind: AttachmentKind) -> (&'static str, &'static str) {
     match kind {
         AttachmentKind::Original => ("size", "sha256"),
@@ -44,7 +41,6 @@ fn columns(kind: AttachmentKind) -> (&'static str, &'static str) {
     }
 }
 
-/// Deletes the temporary file unless it was moved into place.
 struct TempFile(Option<PathBuf>);
 
 impl TempFile {
@@ -147,7 +143,6 @@ pub async fn upload(
         .await
 }
 
-/// An existing attachment id must belong to this memo and not be deleted.
 fn check_attachment_memo(conn: &rusqlite::Connection, id: Uuid, memo_id: Uuid) -> ApiResult<()> {
     let row = conn
         .query_row("SELECT memo_id, deleted_at IS NOT NULL FROM attachments WHERE id = ?1", [id.as_bytes()], |r| {

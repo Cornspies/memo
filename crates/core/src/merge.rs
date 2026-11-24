@@ -10,11 +10,9 @@ use crate::payload::{AttachmentRef, Contact, MEMO_PAYLOAD_VERSION, MemoPayload, 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MemoMerge {
     Clean(MemoPayload),
-    /// The bodies have overlapping edits. Nothing is merged; the user decides.
     Conflict,
 }
 
-/// Merges `ours` and `theirs`, which both descend from `base`. All three must be editable payloads.
 pub fn merge_memo(base: &MemoPayload, ours: &MemoPayload, theirs: &MemoPayload) -> MemoMerge {
     if ours == base || ours == theirs {
         return MemoMerge::Clean(theirs.clone());
@@ -40,8 +38,7 @@ pub fn merge_memo(base: &MemoPayload, ours: &MemoPayload, theirs: &MemoPayload) 
     })
 }
 
-/// Kept if either side has it and neither side removed it; theirs wins when both changed it.
-/// Order: theirs, then attachments only ours added.
+/// Keeps attachments present on either side and not removed from `base`; `theirs` wins on metadata edits.
 fn merge_attachments(base: &[AttachmentRef], ours: &[AttachmentRef], theirs: &[AttachmentRef]) -> Vec<AttachmentRef> {
     let index = |list: &[AttachmentRef]| list.iter().map(|a| (a.id, a.clone())).collect::<BTreeMap<_, _>>();
     let (base_map, ours_map, theirs_map) = (index(base), index(ours), index(theirs));
@@ -58,8 +55,7 @@ fn merge_attachments(base: &[AttachmentRef], ours: &[AttachmentRef], theirs: &[A
     theirs.iter().chain(ours).filter(|a| seen.insert(a.id)).filter_map(|a| pick(&a.id)).collect()
 }
 
-/// Both sides pinned a different public key for the same user: one of them came from a lying
-/// server. The merged vault keeps the older pin; the UI must raise the key-change alarm.
+/// Contact pin conflict between two devices; keeps the older pin.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct PinConflict {
     pub user_id: Uuid,
@@ -67,8 +63,6 @@ pub struct PinConflict {
     pub dropped: Contact,
 }
 
-/// Contacts are a union. Settings merge per key; theirs wins when both sides changed a key. Shares
-/// are a three-way set merge per memo.
 pub fn merge_vault(
     base: &VaultPayload,
     ours: &VaultPayload,
@@ -106,7 +100,6 @@ pub fn merge_vault(
 
 type Shares = BTreeMap<Uuid, BTreeSet<Uuid>>;
 
-/// A user stays if both sides have them or one side added them, and goes if one side removed them.
 fn merge_shares(base: &Shares, ours: &Shares, theirs: &Shares) -> Shares {
     let empty = BTreeSet::new();
     let memos: BTreeSet<&Uuid> = ours.keys().chain(theirs.keys()).collect();

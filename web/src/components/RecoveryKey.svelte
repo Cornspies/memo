@@ -32,8 +32,7 @@
 
 <Card title="Save your recovery key">
   <p>
-    If you forget your password, this key is the <strong>only</strong> way back into your account. Nobody
-    else can reset it, not even the server's admin. Write it down or store it in a password manager.
+    This is the <strong>only</strong> way to recover your account if you forget your password. Save it somewhere safe.
   </p>
   <div class="key mono">
     {#each groups as group}<span>{group}</span>{/each}
@@ -47,10 +46,10 @@
   <form onsubmit={submit}>
     {#if error}<p class="error">{error}</p>{/if}
     <label class="field confirm">
-      <span>To confirm, type the last group ({groups.length}th)</span>
+      <span>Enter the last group ({groups.length}th) to confirm</span>
       <input type="text" class="mono" bind:value={typed} autocomplete="off" spellcheck="false" />
     </label>
-    <button class="primary" disabled={!matches || busy}>{busy ? "Starting…" : "I saved it, continue"}</button>
+    <button class="primary" disabled={!matches || busy}>{busy ? "Starting…" : "Continue"}</button>
   </form>
 </Card>
 

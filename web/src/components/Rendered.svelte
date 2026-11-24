@@ -59,7 +59,7 @@
         (loaded) => {
           if (!loaded) img.alt = "Uploading…";
           else if (loaded.renderable) img.src = loaded.url;
-          else img.alt = "This file is not a valid image. Open it to download.";
+          else img.alt = "Invalid image. Click to download.";
         },
         () => (img.alt = "Image unavailable"),
       );

@@ -1,7 +1,4 @@
-//! Debug builds only: `memo-desktop --serve <port> <data dir> <web dist>` serves the web UI and the
-//! IPC calls over local HTTP (`POST /ipc/<call>`), with secrets in a file instead of the keyring.
-//! The end-to-end test (`web/e2e/desktop.ts`) drives the desktop frontend and this Rust side in
-//! headless Firefox this way; only the Tauri window itself is left out.
+//! Debug HTTP bridge (`memo-desktop --serve <port> <data dir> <web dist>`) for e2e tests.
 
 use std::{
     io::{BufRead, BufReader, Read, Write},

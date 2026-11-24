@@ -1,6 +1,4 @@
-// The web backend: memo-core (WASM) in a worker, so Argon2 and decryption never block the page.
-// It owns the unlocked account and the in-memory store, talks to the API, and schedules sync
-// (`docs/sync.md#when-sync-runs`). The page calls the methods below over `postMessage`.
+// Web backend worker: owns the WASM `memo-core` store, sync loop, and HTTP calls.
 
 import init, * as wasm from "../wasm/memo.js";
 import wasmUrl from "../wasm/memo_bg.wasm?url";

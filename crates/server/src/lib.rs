@@ -1,5 +1,4 @@
-//! memo-server: authentication, access control, ordering and storage for memo clients. It never
-//! decrypts anything. See `docs/server.md`.
+//! memo-server (`docs/server.md`).
 
 pub mod account;
 pub mod admin;

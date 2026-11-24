@@ -16,13 +16,13 @@ class Http(server: String, var token: String? = null) {
     class Response(val status: Int, val body: ByteArray) {
         val text get() = String(body, Charsets.UTF_8)
 
-        /** The body as JSON; a body that is not JSON means this is not a memo server. */
+        /** JSON body; non-JSON indicates this is not a memo server. */
         val json: JSONObject
             get() =
                 try {
                     JSONObject(text)
                 } catch (e: org.json.JSONException) {
-                    throw BackendException("bad_server", "The server's answer is not what memo expects.")
+                    throw BackendException("bad_server", "Unexpected server response.")
                 }
     }
 

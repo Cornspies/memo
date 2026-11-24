@@ -16,8 +16,7 @@ const FORMAT_V1: u8 = 0x01;
 const ENC_LEN: usize = 32;
 pub const WRAPPED_KEY_LEN: usize = 1 + ENC_LEN + 32 + 16;
 
-/// Identifies one wrapped copy of a memo key. Bound into the HPKE `info`, so a wrapped key
-/// cannot be replayed for another memo, key version, owner or member.
+/// Context bound into HPKE `info` to prevent replay across memos, versions, or users.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyGrant {
     pub memo_id: Uuid,
@@ -39,8 +38,6 @@ impl KeyGrant {
     }
 }
 
-/// Run by the memo owner. `owner` must be the key pair of `grant.owner_id`. Fails for a member key
-/// that is a low-order point.
 pub fn wrap_memo_key(
     owner: &UserKeyPair,
     member_key: &PublicKey,
@@ -74,8 +71,7 @@ pub(crate) fn wrap_memo_key_with_rng(
     Ok(wrapped)
 }
 
-/// Run by a member. `owner_key` must be the **pinned** public key of `grant.owner_id`; this is
-/// what proves the memo key really came from the owner.
+/// Opens a wrapped memo key using `owner_key` (must be the owner's pinned public key).
 pub fn unwrap_memo_key(
     member: &UserKeyPair,
     owner_key: &PublicKey,
@@ -105,7 +101,7 @@ pub fn unwrap_memo_key(
     MemoKey::from_bytes(&plaintext)
 }
 
-/// 8 groups of 4 hex characters, compared out of band to verify a contact's key.
+/// 8 groups of 4 hex characters for out-of-band contact verification.
 pub fn fingerprint(user_id: Uuid, public_key: &PublicKey) -> String {
     let digest = Sha256::new()
         .chain_update(b"memo/v1/fingerprint\0")

@@ -1,4 +1,4 @@
-//! Garbage collection, hourly and via `memo-server gc` (`docs/server.md#background-jobs`).
+//! Garbage collection (`docs/server.md#background-jobs`).
 
 use std::{
     collections::HashSet,
@@ -38,8 +38,7 @@ pub fn gc_at(db: &Db, config: &Config, now: i64) -> ApiResult<GcReport> {
     let blob_cutoff = now - i64::from(config.retention.deleted_blob_days) * DAY_MS;
     let tombstone_cutoff = now - i64::from(config.retention.tombstone_days) * DAY_MS;
 
-    // Blobs of deleted attachments: mark first, then remove the files. A crash in between only
-    // leaves orphans, which the next run cleans up.
+    // Mark purged before deleting files so crashes only leave orphans for the next run.
     let purged: Vec<Uuid> = db.write_blocking(|tx| {
         let ids: Vec<Uuid> = tx
             .prepare("SELECT id FROM attachments WHERE deleted_at < ?1 AND purged_at IS NULL")?
@@ -109,7 +108,6 @@ pub fn gc_at(db: &Db, config: &Config, now: i64) -> ApiResult<GcReport> {
     Ok(report)
 }
 
-/// Blob files without a live attachment row, and stale temporary files, older than a day.
 fn remove_orphans(db: &Db, config: &Config) -> ApiResult<usize> {
     let mut removed = 0;
     let old = |path: &Path| -> bool {

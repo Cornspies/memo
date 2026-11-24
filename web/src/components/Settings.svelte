@@ -29,7 +29,7 @@
   ];
 
   let stats = $state<Stats | null>(null);
-  /** Days with at least one memo, in this time zone. */
+  /** Days with at least one memo, in local time zone. */
   let days = $state(0);
 
   $effect(() => {
@@ -50,7 +50,7 @@
   load();
 
   async function removeDevice(device: Device) {
-    if (!confirm(`Sign out "${device.name}"? Unsynced changes on it are lost.`)) return;
+    if (!confirm(`Sign out "${device.name}"? Unsynced changes on it will be lost.`)) return;
     try {
       await backend.removeDevice(device.id);
       await load();
@@ -142,7 +142,7 @@
         >
       {/each}
     </div>
-    <p class="muted small-text">On this device. System follows your operating system's setting.</p>
+    <p class="muted small-text">Applies to this device only.</p>
   </section>
   {#if stats}
     <section>
@@ -158,16 +158,13 @@
         <div><dt>Archived</dt><dd>{stats.archived}</dd></div>
       </dl>
       {#if stats.since !== null}
-        <p class="muted small-text">The oldest memo in the list is from {dateTime(stats.since)}.</p>
+        <p class="muted small-text">Oldest memo: {dateTime(stats.since)}</p>
       {/if}
     </section>
   {/if}
   <section>
     <h3>Your key fingerprint</h3>
-    <p class="muted small-text">
-      People you share with can compare this with what their app shows for you, to be sure nobody is in
-      between.
-    </p>
+    <p class="muted small-text">Share this fingerprint to verify your key with other users.</p>
     <p class="fingerprint mono">{fingerprint}</p>
   </section>
 
@@ -208,7 +205,7 @@
         <input type="password" bind:value={next} required autocomplete="new-password" />
       </label>
       <label class="field">
-        <span>Repeat the new password</span>
+        <span>Confirm new password</span>
         <input type="password" bind:value={repeat} required autocomplete="new-password" />
       </label>
       <label class="check field">
@@ -221,7 +218,7 @@
 
   <section>
     <h3>Export</h3>
-    <p class="muted small-text">All your memos as Markdown files with their images, in a ZIP file.</p>
+    <p class="muted small-text">Download all memos and images as a ZIP file.</p>
     <button onclick={exportAll} disabled={exporting}>{exporting ? "Exporting…" : "Export memos"}</button>
   </section>
 
@@ -233,23 +230,19 @@
     </div>
     {#if backend.native}
       <p class="muted small-text">
-        Lock removes the keys from this device and keeps your memos on it; unlocking needs the password and
-        the server. Sign out also deletes the memos from this device.
+        Lock clears local keys and keeps your memos. Sign out also deletes local memos.
       </p>
     {/if}
     {#if app.sync.unsynced}
       <p class="notice warning small-text">
-        Some changes are not synced yet. They are lost if you {backend.native ? "sign out" : "lock or sign out"} now.
+        Unsynced changes will be lost if you {backend.native ? "sign out" : "lock or sign out"} now.
       </p>
     {/if}
   </section>
 
   <section class="danger-zone">
     <h3>Delete account</h3>
-    <p class="small-text">
-      Deletes your account, every memo you own (also for the people you shared them with) and all your
-      images. This cannot be undone.
-    </p>
+    <p class="small-text">Permanently deletes your account, owned memos, and images.</p>
     <form onsubmit={deleteAccount}>
       {#if deleteError}<p class="error">{deleteError}</p>{/if}
       <label class="field">

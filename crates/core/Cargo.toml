@@ -25,7 +25,6 @@ uuid = { version = "1", features = ["v7", "serde"] }
 zeroize = { version = "1", features = ["derive"] }
 
 [features]
-# Markdown to HTML (web, desktop) or blocks (Android), with code highlighting.
 render = ["dep:pulldown-cmark", "dep:syntect"]
 
 [dev-dependencies]

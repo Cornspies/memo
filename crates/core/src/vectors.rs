@@ -1,11 +1,5 @@
 //! Test vectors (`docs/test-vectors/v1.json`).
-//!
-//! `vectors_file_is_current` regenerates them from a seeded RNG and fails if the committed file
-//! differs, so any change to a wire format is caught. Regenerate on purpose with
-//! `MEMO_WRITE_VECTORS=1 cargo test -p memo-core vectors`.
-//!
-//! `vectors_verify` checks the file through the public API only, the same way the WASM and
-//! Android bridges do on their platforms.
+//! Regenerate with `MEMO_WRITE_VECTORS=1 cargo test -p memo-core vectors`.
 
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;

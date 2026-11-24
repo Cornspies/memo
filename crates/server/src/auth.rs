@@ -34,25 +34,21 @@ use crate::{
 };
 
 const COOKIE: &str = "memo_session";
-/// Browsers cap cookie lifetimes at 400 days.
 const COOKIE_MAX_AGE: u64 = 400 * 24 * 3600;
-/// Wrapped account and private keys: an envelope around 32 bytes.
 const ENC_KEY_LEN: usize = 32 + ENVELOPE_OVERHEAD;
 const RECOVERY_TOKEN_MS: i64 = 10 * 60 * 1000;
 const MAX_DEVICE_NAME: usize = 64;
 
-/// The client address, set by the HTTP middleware.
 #[derive(Clone, Copy, Debug)]
 pub struct ClientIp(pub IpAddr);
 
-/// Filled in by [`Session`] so the request log can name the device.
+/// Device ID populated by [`Session`] for request logging.
 #[derive(Clone, Default)]
 pub struct LogDevice(pub Arc<Mutex<Option<Uuid>>>);
 
 // ---- Credentials ----
 
-/// `auth_key` and `recovery_auth_key` are 32 random-looking bytes, so a light Argon2id is plenty;
-/// the slow part happens on the client.
+/// Light Argon2id pass over client-derived 32-byte `auth_key` / `recovery_auth_key`.
 fn hasher() -> Argon2<'static> {
     Argon2::from(Params::new(19456, 2, 1, Some(32)).expect("valid Argon2 parameters"))
 }
@@ -65,13 +61,11 @@ pub fn verify_credential(secret: &[u8], phc: &str) -> bool {
     hasher().verify_password(secret, phc).is_ok()
 }
 
-/// Spends the same time as a real check when there is nothing to check against.
 fn verify_dummy(secret: &[u8]) {
     static DUMMY: OnceLock<String> = OnceLock::new();
     verify_credential(secret, DUMMY.get_or_init(|| hash_credential(&[0; 32])));
 }
 
-/// Runs Argon2 off the async threads, a few at a time (`AppState::hashing`).
 async fn hashing<R: Send + 'static>(app: &AppState, f: impl FnOnce() -> R + Send + 'static) -> ApiResult<R> {
     let _slot = app.hashing.acquire().await.map_err(ApiError::internal)?;
     tokio::task::spawn_blocking(f).await.map_err(ApiError::internal)
@@ -184,7 +178,6 @@ pub fn parse_kind(text: &str) -> Option<DeviceKind> {
     })
 }
 
-/// A new device and its token. Web devices get the token as a cookie instead.
 struct NewDevice {
     id: Uuid,
     token: String,
@@ -203,7 +196,6 @@ fn create_device(tx: &Transaction, user_id: Uuid, device: &DeviceInfo) -> ApiRes
 }
 
 impl NewDevice {
-    /// The token in the body for native clients, in a cookie for the web.
     fn respond(
         self,
         app: &AppState,
@@ -302,7 +294,7 @@ pub async fn register(
     if request.vault.len() > app.config.limits.max_memo.0 as usize {
         return Err(ApiError::too_large());
     }
-    // An invite that does not work is not worth two Argon2 runs. The transaction checks it again.
+    // Skip Argon2 work on invalid invites; transaction re-checks atomically.
     let invite_hash = sha256(request.invite_code.trim().as_bytes());
     let usable = app
         .db
@@ -378,8 +370,7 @@ pub async fn register(
     Ok(device.respond(&app, StatusCode::CREATED, |token| serde_json::json!(SessionResponse { device_id, token })))
 }
 
-/// A login that carries a valid session of the same user (the web client unlocking after a reload)
-/// replaces that device instead of adding one.
+/// Replaces any existing valid session device for the same user (used by web unlock on reload).
 pub async fn login(
     State(app): State<App>,
     Extension(ClientIp(ip)): Extension<ClientIp>,
@@ -388,9 +379,7 @@ pub async fn login(
 ) -> ApiResult<Response> {
     app.limiter.check("login", address_key(ip), 10, MINUTE)?;
     check_device(&request.device)?;
-    // No account has a name like this.
     let username = normalize_username(&request.username).map_err(|_| ApiError::invalid_credentials())?;
-    // Counted per name and address, for names that do not exist too (`docs/api.md#rate-limits`).
     let attempt = format!("{username} {}", address_key(ip));
     app.limiter.check_login(&attempt)?;
     let user = app
@@ -464,8 +453,7 @@ fn current_auth_hash(conn: &Connection, user_id: Uuid) -> ApiResult<String> {
     Ok(conn.query_row("SELECT auth_hash FROM users WHERE id = ?1", [user_id.as_bytes()], |r| r.get(0))?)
 }
 
-/// Checks the caller's current `auth_key` (password change, account deletion). Its backoff is
-/// apart from the login's: a stolen session cannot keep the owner from signing in.
+/// Separate backoff bucket from login so a stolen session cannot lock out password sign-in.
 pub async fn verify_current_auth_key(app: &App, user_id: Uuid, auth_key: [u8; 32]) -> ApiResult<()> {
     let attempt = format!("account {user_id}");
     app.limiter.check_login(&attempt)?;

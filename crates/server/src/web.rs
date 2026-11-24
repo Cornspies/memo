@@ -1,5 +1,4 @@
-//! The embedded web app (see `build.rs`). Hashed files under `assets/` are cached forever;
-//! everything else is revalidated with an ETag.
+//! Static asset handler for the embedded web app (`build.rs`).
 
 use std::{collections::HashMap, sync::OnceLock};
 

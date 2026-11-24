@@ -1,5 +1,4 @@
-//! Local edits, as the UI makes them. Each call is one store transaction; sync picks the
-//! result up from the dirty state.
+//! Transactional local edit operations.
 
 use uuid::Uuid;
 
@@ -19,7 +18,6 @@ use crate::{
     text,
 };
 
-/// Creates a memo owned by the account. `now` (Unix ms) becomes `created_at`.
 pub fn create_memo<S: Store>(store: &mut S, account: &UnlockedAccount, payload: MemoPayload, now: i64) -> Result<Uuid> {
     check_payload(&payload)?;
     let id = Uuid::now_v7();
@@ -27,7 +25,6 @@ pub fn create_memo<S: Store>(store: &mut S, account: &UnlockedAccount, payload: 
     Ok(id)
 }
 
-/// Replaces the memo's working copy. Setting it back to the synced content makes the memo clean.
 pub fn edit_memo<S: Store>(store: &mut S, id: Uuid, payload: MemoPayload) -> Result<()> {
     check_payload(&payload)?;
     transaction(store, |store| {
@@ -43,8 +40,7 @@ pub fn edit_memo<S: Store>(store: &mut S, id: Uuid, payload: MemoPayload) -> Res
     })
 }
 
-/// Replaces the body of the working copy, as an editor does. `prune` also drops attachments the
-/// body no longer refers to; pass it when the editor closes. Does nothing if nothing changed.
+/// Replaces the working body; `prune` removes unreferenced attachments (used on editor close).
 pub fn edit_body<S: Store>(store: &mut S, id: Uuid, body: &str, now: i64, prune: bool) -> Result<()> {
     let memo = existing(store, id)?;
     let current = memo.current().ok_or(Error::ReadOnly)?;
@@ -62,8 +58,6 @@ pub fn edit_body<S: Store>(store: &mut S, id: Uuid, body: &str, now: i64, prune:
     edit_memo(store, id, payload)
 }
 
-/// Flips the task box at byte `offset` of the body (see [`text::toggle_task`]). False if there is
-/// no box there any more.
 pub fn toggle_task<S: Store>(store: &mut S, id: Uuid, offset: usize, now: i64) -> Result<bool> {
     let memo = existing(store, id)?;
     let body = memo.current().map(|p| p.body.as_str()).unwrap_or_default();
@@ -73,16 +67,13 @@ pub fn toggle_task<S: Store>(store: &mut S, id: Uuid, offset: usize, now: i64) -
     }
 }
 
-/// Makes an old revision (`GET /memos/{id}/revisions/{version}`) the working copy; the next sync
-/// pushes it as a new version.
 pub fn restore_revision<S: Store>(store: &mut S, id: Uuid, revision: &Revision, now: i64) -> Result<()> {
     let mut payload = open_revision(store, id, revision)?;
     payload.edited_at = now;
     edit_memo(store, id, payload)
 }
 
-/// Owner only; members leave with `DELETE /memos/{id}/members/me` instead. A memo that never
-/// reached the server is removed right away.
+/// Owner only; unsynced memos are deleted locally immediately.
 pub fn delete_memo<S: Store>(store: &mut S, account: &UnlockedAccount, id: Uuid) -> Result<()> {
     transaction(store, |store| {
         let mut memo = existing(store, id)?;
@@ -92,7 +83,7 @@ pub fn delete_memo<S: Store>(store: &mut S, account: &UnlockedAccount, id: Uuid)
         if memo.server_version == 0 {
             return ops::remove_memo_locally(store, id).map(drop);
         }
-        // Deleting from the conflict view: the user has seen their version, so delete that one.
+        // Advance base to theirs before marking pending_delete so the server version check passes.
         if let Some(conflict) = memo.conflict.take() {
             memo.base = Some(conflict.theirs);
             memo.server_version = conflict.theirs_version;
@@ -103,7 +94,6 @@ pub fn delete_memo<S: Store>(store: &mut S, account: &UnlockedAccount, id: Uuid)
     })
 }
 
-/// The overlap is settled: `resolved` is pushed on top of their version.
 pub fn resolve_conflict<S: Store>(store: &mut S, id: Uuid, resolved: MemoPayload) -> Result<()> {
     check_payload(&resolved)?;
     transaction(store, |store| {
@@ -117,8 +107,7 @@ pub fn resolve_conflict<S: Store>(store: &mut S, id: Uuid, resolved: MemoPayload
     })
 }
 
-/// Settles a conflict with the body the user wrote, keeping the images either side has that it
-/// refers to.
+/// Resolves a conflict using `body`, preserving referenced attachments from either version.
 pub fn resolve_with_body<S: Store>(store: &mut S, id: Uuid, body: &str, now: i64) -> Result<()> {
     let memo = existing(store, id)?;
     let theirs = memo.conflict.as_ref().map(|c| c.theirs.clone()).ok_or(Error::Malformed("no conflict to resolve"))?;
@@ -135,7 +124,6 @@ pub fn resolve_with_body<S: Store>(store: &mut S, id: Uuid, body: &str, now: i64
     resolve_conflict(store, id, resolved)
 }
 
-/// Saves the memo's current content as a new private memo, e.g. after losing write permission.
 pub fn save_as_copy<S: Store>(store: &mut S, account: &UnlockedAccount, id: Uuid, now: i64) -> Result<Uuid> {
     transaction(store, |store| {
         let memo = existing(store, id)?;
@@ -150,7 +138,6 @@ pub fn set_memo_state<S: Store>(store: &mut S, memo_id: Uuid, pinned: bool, arch
     })
 }
 
-/// An image to attach. `thumbnail` is a small preview, already encoded (e.g. WebP).
 #[derive(Clone, Debug)]
 pub struct NewAttachment<'a> {
     pub mime: String,
@@ -168,9 +155,7 @@ pub struct NewThumbnail<'a> {
     pub bytes: &'a [u8],
 }
 
-/// Encrypts and caches the blobs, queues their upload, and adds the reference to the memo's
-/// working copy. The caller then inserts `![](attachment:<id>)` into the body with [`edit_memo`],
-/// keeping the returned reference in the payload's `attachments`.
+/// Encrypts and caches blobs, queues upload, and appends the attachment to the working copy.
 pub fn add_attachment<S: Store>(store: &mut S, memo_id: Uuid, new: NewAttachment<'_>) -> Result<AttachmentRef> {
     transaction(store, |store| {
         let mut memo = editable(store, memo_id)?;
@@ -217,8 +202,6 @@ pub fn add_attachment<S: Store>(store: &mut S, memo_id: Uuid, new: NewAttachment
     })
 }
 
-/// Decrypted attachment bytes, if the blob is cached. Otherwise download it
-/// (`GET /attachments/{id}/{kind}`), [`Store::put_blob`] the envelope, and call this again.
 pub fn cached_attachment<S: Store>(
     store: &S,
     attachment: &AttachmentRef,
@@ -227,8 +210,6 @@ pub fn cached_attachment<S: Store>(
     ops::cached_plaintext(store, attachment, kind)
 }
 
-/// [`cached_attachment`] for an attachment of a memo, found in any version the UI can show: the
-/// working copy, the synced one, the other side of a conflict, or a read-only newer one.
 pub fn memo_attachment<S: Store>(
     store: &S,
     memo_id: Uuid,
@@ -251,7 +232,6 @@ pub fn memo_attachment<S: Store>(
     cached_attachment(store, attachment, kind)
 }
 
-/// Anything local the server does not have yet: edits, states, the vault or image uploads.
 pub fn has_unsynced<S: Store>(store: &S) -> Result<bool> {
     Ok(!store.dirty_memo_ids()?.is_empty()
         || !store.dirty_state_ids()?.is_empty()
@@ -259,7 +239,6 @@ pub fn has_unsynced<S: Store>(store: &S) -> Result<bool> {
         || store.pending_attachments()?.iter().any(|a| a.upload_original || a.upload_thumbnail))
 }
 
-/// Marks a contact as verified after the user compared fingerprints out of band.
 pub fn verify_contact<S: Store>(store: &mut S, user_id: Uuid) -> Result<()> {
     transaction(store, |store| {
         let mut vault = store.vault()?.ok_or(Error::NotFound)?;
@@ -273,7 +252,6 @@ pub fn verify_contact<S: Store>(store: &mut S, user_id: Uuid) -> Result<()> {
     })
 }
 
-/// Saves the filter's query, tag and quick filters in the vault under `name`. Returns its id.
 pub fn save_filter<S: Store>(store: &mut S, name: &str, filter: &MemoFilter) -> Result<Uuid> {
     let id = Uuid::now_v7();
     let value = serde_json::json!({ "name": name.trim(), "query": filter.query, "tag": filter.tag, "has": filter.has });

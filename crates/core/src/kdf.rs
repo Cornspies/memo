@@ -28,9 +28,9 @@ pub struct KdfParams {
 
 impl KdfParams {
     pub const DEFAULT: Self = Self { m: 65536, t: 3, p: 1 };
-    /// Anything weaker would let a malicious server brute-force passwords cheaply.
+    /// Floor to prevent server-initiated KDF downgrade attacks.
     pub const MIN: Self = Self { m: 65536, t: 3, p: 1 };
-    /// Anything stronger could be used to make clients hang.
+    /// Ceiling to prevent client DoS from excessive memory/CPU parameters.
     pub const MAX: Self = Self { m: 1_048_576, t: 20, p: 8 };
 
     pub fn check_bounds(&self) -> Result<()> {
@@ -65,7 +65,6 @@ pub(crate) fn generate_salt_with_rng(rng: &mut impl CryptoRng) -> Salt {
     random_array(rng)
 }
 
-/// Applies only when a password is chosen (registration, change, recovery), never at login.
 pub fn check_password_policy(password: &str) -> Result<()> {
     if password.nfc().count() < MIN_PASSWORD_CHARS {
         return Err(Error::PasswordTooShort);
@@ -73,7 +72,6 @@ pub fn check_password_policy(password: &str) -> Result<()> {
     Ok(())
 }
 
-/// Rejects parameters outside [`KdfParams::MIN`]..=[`KdfParams::MAX`] before doing any work.
 pub fn derive_password_keys(password: &str, salt: &Salt, params: KdfParams) -> Result<PasswordKeys> {
     params.check_bounds()?;
     let normalized: Zeroizing<String> = Zeroizing::new(password.nfc().collect());

@@ -36,7 +36,7 @@
     try {
       found = await backend.lookupUser(username);
     } catch (e) {
-      error = errorText(e, { not_found: "There is no user with this name." });
+      error = errorText(e, { not_found: "User not found." });
     } finally {
       busy = false;
     }
@@ -52,7 +52,7 @@
     });
 
   const revoke = (member: MemberView) => {
-    if (!confirm(`Remove ${member.username}? They keep what they already saw, but not later changes.`)) return;
+    if (!confirm(`Remove ${member.username}? They won't receive future updates.`)) return;
     return run(() => backend.revoke(memo.id, [member.user_id]));
   };
 </script>
@@ -61,10 +61,7 @@
   {#if error}<p class="error">{error}</p>{/if}
 
   {#if verifying}
-    <p>
-      Ask <strong>{verifying.username}</strong> to open <em>Settings</em> and read you their key fingerprint,
-      in person or over a channel you trust. It must match:
-    </p>
+    <p>Compare this fingerprint with <strong>{verifying.username}</strong>'s in Settings:</p>
     <p class="fingerprint mono">{verifying.fingerprint}</p>
     <div class="row">
       <button
@@ -74,7 +71,7 @@
           run(async () => {
             await backend.verifyContact(verifying!.user_id);
             verifying = null;
-          })}>It matches</button
+          })}>Verify</button
       >
       <button onclick={() => (verifying = null)}>Cancel</button>
     </div>
@@ -113,17 +110,13 @@
           </div>
           {#if member.trust === "changed"}
             <p class="notice danger small-text">
-              The server now presents a different key for {member.username} than the one you saw before. This
-              can mean an attack. Memos are only encrypted to the key you saw first. Ask them whether they
-              reset their account.
+              Key changed for {member.username}. Verify their fingerprint before trusting new updates.
             </p>
           {/if}
           {#if member.unconfirmed}
             <p class="notice danger small-text">
-              The server lists {member.username} as a member, but your account has no record of sharing this
-              memo with them. If you just shared it on another device, sync that device and this one.
-              Otherwise remove them: they have not been given a key by you, and removing them makes a new
-              one.
+              {member.username} is listed by the server, but wasn't added by your account. Sync your other devices
+              or remove them to rotate the memo key.
             </p>
           {/if}
         </li>
@@ -147,21 +140,17 @@
             <Trust trust={found.trust} />
           </div>
           {#if found.trust === "me"}
-            <p class="muted small-text">That is you.</p>
+            <p class="muted small-text">That's you.</p>
           {:else if isMember}
             <p class="muted small-text">Already a member.</p>
           {:else if found.trust === "changed"}
-            <p class="notice danger small-text">
-              The server presents a different key for {found.username} than the one you saw before. Sharing is
-              blocked until you check with them.
-            </p>
+            <p class="notice danger small-text">Key changed for {found.username}. Sharing is blocked.</p>
           {:else}
             <p class="small-text">
               Key fingerprint: <span class="mono">{found.fingerprint}</span>
               {#if found.trust === "not_pinned"}
                 <br /><span class="muted">
-                  First time you share with them: this key will be remembered. Compare the fingerprint with
-                  them to be sure it is theirs.
+                  First contact; this key will be pinned. Verify the fingerprint with them.
                 </span>
               {/if}
             </p>
