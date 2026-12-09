@@ -8,7 +8,11 @@ val keystore = providers.environmentVariable("MEMO_KEYSTORE").orNull
 
 android {
     namespace = "memo.app"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     // Required for stripping; libmemo.so is built by build-rust.sh.
     ndkVersion = "27.3.13750724"
 

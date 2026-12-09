@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
 }
 
-// Resolved versions are pinned in gradle.lockfile (check ages with scripts/maven-ages.py).
+// Resolved versions are pinned in gradle.lockfile.
 buildscript {
     configurations.classpath { resolutionStrategy.activateDependencyLocking() }
 }

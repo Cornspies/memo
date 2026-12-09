@@ -9,7 +9,7 @@ Svelte 5 + TypeScript browser client, built with Vite and embedded into `memo-se
 - Rust with the `wasm32-unknown-unknown` target: `rustup target add wasm32-unknown-unknown`
 - `wasm-bindgen-cli` matching the exact version pinned in `crates/wasm/Cargo.toml`:
   `cargo install wasm-bindgen-cli --version 0.2.130 --locked`
-- [Bun](https://bun.sh) (uses `bunfig.toml` exact pinning and a 14-day minimum package age)
+- [Bun](https://bun.sh) (uses `bunfig.toml` exact pinning)
 
 ## Commands
 

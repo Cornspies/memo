@@ -7,7 +7,11 @@ plugins {
 kotlin {
     android {
         namespace = "memo.ui"
-        compileSdk = 37
+        compileSdk {
+            version = release(37) {
+                minorApiLevel = 2
+            }
+        }
         minSdk = 30
     }
 

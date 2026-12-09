@@ -27,11 +27,10 @@ The user started this project to escape upstream churn. Dependencies are a liabi
 - Prefer the standard library and mature, stable-API libraries with few transitive dependencies.
   Say so explicitly before adding anything pre-1.0 or fast-moving, and ask before adding a new one.
 - Rust: plain semver requirements in `Cargo.toml` (no `=`), kept on the latest compatible versions
-  with `cargo update`. `Cargo.lock` is checked in. No age check: the user dropped it for crates.
-- Web and Android: nothing published less than two weeks ago, transitive dependencies included:
-  - Web: `web/bunfig.toml` enforces it (`exact = true`, `minimumReleaseAge`). Install with Bun only.
-  - Android/Gradle: every resolved artifact is pinned in the `gradle.lockfile`s. After changing a
-    version, rewrite the locks (`android/README.md`) and run `scripts/maven-ages.py`.
+  with `cargo update`. `Cargo.lock` is checked in.
+- Web: `web/bunfig.toml` pins exact versions (`exact = true`). Install with Bun only.
+- Android/Gradle: every resolved artifact is pinned in the `gradle.lockfile`s. After changing a
+  version, rewrite the locks (`android/README.md`).
 - The one Rust exception: `wasm-bindgen` in `crates/wasm/Cargo.toml` is pinned with `=` and must
   match the installed `wasm-bindgen-cli`. Bump both together.
 
