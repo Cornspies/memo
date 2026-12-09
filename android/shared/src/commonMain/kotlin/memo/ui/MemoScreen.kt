@@ -1,11 +1,14 @@
 package memo.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -41,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
@@ -123,8 +127,9 @@ private class Editor(val app: AppState, val id: String) {
         if (stay) refresh()
     }
 
-    fun startEditing() {
-        text = text.copy(selection = TextRange(text.text.length))
+    fun startEditing(cursor: Int = text.text.length) {
+        val pos = cursor.coerceIn(0, text.text.length)
+        text = text.copy(selection = TextRange(pos))
         editing = true
     }
 
@@ -237,10 +242,25 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
                                 } else {
                                     null
                                 }
+                            val onEdit: ((Int) -> Unit)? =
+                                if (writable && memo.summary.undecoded == null) {
+                                    { pos -> editor.startEditing(pos) }
+                                } else {
+                                    null
+                                }
                             if (memo.body.isBlank()) {
-                                Message("Empty memo.")
+                                Message(
+                                    "Empty memo.",
+                                    if (onEdit != null) Modifier.fillMaxWidth().clickable { onEdit(0) } else Modifier,
+                                )
                             }
-                            Markdown(RenderContext(app, id, memo.attachments, toggle), memo.body)
+                            Markdown(RenderContext(app, id, memo.attachments, toggle, onEdit), memo.body, Modifier.fillMaxWidth())
+                            if (onEdit != null) {
+                                Spacer(
+                                    Modifier.fillMaxWidth().height(48.dp)
+                                        .pointerInput(memo.body, onEdit) { detectTapGestures { onEdit(memo.body.length) } },
+                                )
+                            }
                         }
                         if (memo.linkedFrom.isNotEmpty()) {
                             HorizontalDivider()
@@ -376,8 +396,8 @@ private fun LinkDialog(app: AppState, exclude: String, onClose: () -> Unit, onPi
 }
 
 @Composable
-fun Message(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+fun Message(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier.padding(16.dp))
 }
 
 @Composable

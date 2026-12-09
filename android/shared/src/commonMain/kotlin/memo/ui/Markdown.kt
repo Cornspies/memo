@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
@@ -34,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,10 +45,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -67,6 +71,8 @@ class RenderContext(
     val attachments: List<AttachmentView>,
     /** Null when the body is read-only (or not the memo's current one). */
     val onToggle: ((Int) -> Unit)?,
+    /** Called with a UTF-16 character offset in the Markdown body when non-link content is tapped. */
+    val onEdit: ((Int) -> Unit)? = null,
 )
 
 @Composable
@@ -77,7 +83,7 @@ fun Markdown(ctx: RenderContext, body: String, modifier: Modifier = Modifier) {
             try {
                 ctx.app.backend.render(body)
             } catch (e: BackendException) {
-                listOf(Block.Code(body))
+                listOf(Block.Code(body, from = 0, to = body.length))
             }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -102,16 +108,16 @@ private fun Block(ctx: RenderContext, block: Block) {
                 },
             )
         is Block.Quote ->
-            Row(Modifier.height(IntrinsicSize.Min)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
-                Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     block.blocks.forEach { Block(ctx, it) }
                 }
             }
         is Block.ListBlock ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 block.items.forEachIndexed { i, item ->
-                    Row(verticalAlignment = Alignment.Top) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         val task = item.task
                         if (task != null) {
                             Checkbox(
@@ -126,20 +132,48 @@ private fun Block(ctx: RenderContext, block: Block) {
                                 modifier = Modifier.widthIn(min = 22.dp).padding(end = 4.dp),
                             )
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { item.blocks.forEach { Block(ctx, it) } }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            item.blocks.forEach { Block(ctx, it) }
+                        }
                     }
                 }
             }
-        is Block.Code ->
-            Text(
-                highlighted(block),
-                style = type.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                modifier =
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .horizontalScroll(rememberScrollState()).padding(10.dp),
-                softWrap = false,
-            )
+        is Block.Code -> {
+            val onEdit = ctx.onEdit
+            var layout by remember(block) { mutableStateOf<TextLayoutResult?>(null) }
+            val boxTap =
+                if (onEdit != null) {
+                    Modifier.pointerInput(block, onEdit) { detectTapGestures { onEdit(block.to) } }
+                } else {
+                    Modifier
+                }
+            val textTap =
+                if (onEdit != null) {
+                    Modifier.pointerInput(block, onEdit) {
+                        detectTapGestures { pos ->
+                            val result = layout
+                            onEdit(if (result != null) codeOffset(block, result, pos) else block.to)
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .then(boxTap)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(10.dp),
+            ) {
+                Text(
+                    highlighted(block),
+                    style = type.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                    onTextLayout = { layout = it },
+                    modifier = textTap,
+                    softWrap = false,
+                )
+            }
+        }
         is Block.Table ->
             Column(
                 Modifier.horizontalScroll(rememberScrollState())
@@ -152,7 +186,47 @@ private fun Block(ctx: RenderContext, block: Block) {
                     Row { row.forEach { Inlines(ctx, it, type.bodyMedium, Modifier.width(140.dp).padding(8.dp)) } }
                 }
             }
-        Block.Rule -> HorizontalDivider()
+        is Block.Rule -> {
+            val onEdit = ctx.onEdit
+            if (onEdit != null) {
+                Box(
+                    Modifier.fillMaxWidth().pointerInput(block, onEdit) { detectTapGestures { onEdit(block.to) } }
+                        .padding(vertical = 4.dp),
+                ) { HorizontalDivider() }
+            } else {
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+private class MappedText(val text: AnnotatedString, val offsets: IntArray)
+
+private fun codeOffset(block: Block.Code, layout: TextLayoutResult, pos: Offset): Int {
+    if (block.lines.isEmpty()) return block.to
+    val line = layout.getLineForVerticalPosition(pos.y)
+    val charIdx =
+        if (pos.x > layout.getLineRight(line)) {
+            layout.getLineEnd(line, visibleEnd = true)
+        } else {
+            layout.getOffsetForPosition(pos)
+        }
+    val clamped = charIdx.coerceIn(0, block.text.length)
+    val prefix = block.text.substring(0, clamped)
+    val lineIdx = prefix.count { it == '\n' }.coerceAtMost(block.lines.lastIndex)
+    val lastNl = prefix.lastIndexOf('\n')
+    val col = if (lastNl < 0) clamped else clamped - lastNl - 1
+    return block.lines[lineIdx] + col
+}
+
+private fun isHitOnLink(text: AnnotatedString, layout: TextLayoutResult, pos: Offset): Boolean {
+    val line = layout.getLineForVerticalPosition(pos.y)
+    if (pos.x < layout.getLineLeft(line) || pos.x > layout.getLineRight(line)) return false
+    val offset = layout.getOffsetForPosition(pos)
+    val start = (offset - 1).coerceAtLeast(0)
+    val end = offset.coerceAtMost(text.length)
+    return text.getLinkAnnotations(start, end).any { ann ->
+        (ann.start until ann.end).any { i -> i < text.length && layout.getBoundingBox(i).contains(pos) }
     }
 }
 
@@ -169,55 +243,105 @@ private fun Inlines(ctx: RenderContext, content: List<Inline>, style: TextStyle,
             runs.last().add(inline)
         }
     }
+    val onEdit = ctx.onEdit
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         runs.forEachIndexed { i, run ->
             images[i]?.let { AttachmentImage(ctx, it) }
-            val text = annotated(ctx, run.dropWhile { it == Inline.Break || (it is Inline.Text && it.text.isBlank()) })
-            if (text.isNotEmpty()) Text(text, style = style)
+            val trimmed = run.dropWhile { it is Inline.Break || (it is Inline.Text && it.text.isBlank()) }
+            val mapped = annotated(ctx, trimmed)
+            if (mapped.text.isNotEmpty()) {
+                var layout by remember(mapped.text) { mutableStateOf<TextLayoutResult?>(null) }
+                val latestMapped by rememberUpdatedState(mapped)
+                val tapModifier =
+                    if (onEdit != null) {
+                        Modifier.fillMaxWidth().pointerInput(trimmed, onEdit) {
+                            detectTapGestures { pos ->
+                                val result = layout ?: return@detectTapGestures
+                                val current = latestMapped
+                                val line = result.getLineForVerticalPosition(pos.y)
+                                val pastEnd = pos.x > result.getLineRight(line)
+                                if (!pastEnd && isHitOnLink(current.text, result, pos)) return@detectTapGestures
+                                val charIdx =
+                                    if (pastEnd) {
+                                        result.getLineEnd(line, visibleEnd = true)
+                                    } else {
+                                        result.getOffsetForPosition(pos)
+                                    }
+                                onEdit(current.offsets[charIdx.coerceIn(0, current.offsets.lastIndex)])
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                Text(mapped.text, style = style, onTextLayout = { layout = it }, modifier = tapModifier)
+            }
         }
     }
 }
 
 @Composable
-private fun annotated(ctx: RenderContext, run: List<Inline>): AnnotatedString {
+private fun annotated(ctx: RenderContext, run: List<Inline>): MappedText {
     val colors = MaterialTheme.colorScheme
     val linkStyle = TextLinkStyles(SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline))
-    return buildAnnotatedString {
-        for (inline in run) {
-            when (inline) {
-                is Inline.Text -> {
-                    val span =
-                        SpanStyle(
-                            fontWeight = if (inline.bold) FontWeight.Bold else null,
-                            fontStyle = if (inline.italic) FontStyle.Italic else null,
-                            textDecoration = if (inline.strike) TextDecoration.LineThrough else null,
-                            fontFamily = if (inline.code) FontFamily.Monospace else null,
-                            background = if (inline.code) colors.surfaceContainerHigh else Color.Unspecified,
-                        )
-                    val link = inline.link
-                    if (link != null && link.startsWith("memo:")) {
-                        val target = link.removePrefix("memo:")
-                        withLink(LinkAnnotation.Clickable(link, linkStyle) { ctx.app.go(Screen.Memo(target)) }) {
-                            withStyle(span) { append(inline.text) }
+    val map = mutableListOf<Int>()
+    var tail = 0
+    val text =
+        buildAnnotatedString {
+            for (inline in run) {
+                when (inline) {
+                    is Inline.Text -> {
+                        val len = inline.text.length
+                        val span = (inline.to - inline.from).coerceAtLeast(0)
+                        for (i in 0 until len) {
+                            map.add(if (span == len) inline.from + i else inline.from + (i * span) / len)
                         }
-                    } else if (link != null) {
-                        withLink(LinkAnnotation.Url(link, linkStyle)) { withStyle(span) { append(inline.text) } }
-                    } else {
-                        withStyle(span) { append(inline.text) }
+                        tail = inline.to
+                        val spanStyle =
+                            SpanStyle(
+                                fontWeight = if (inline.bold) FontWeight.Bold else null,
+                                fontStyle = if (inline.italic) FontStyle.Italic else null,
+                                textDecoration = if (inline.strike) TextDecoration.LineThrough else null,
+                                fontFamily = if (inline.code) FontFamily.Monospace else null,
+                                background = if (inline.code) colors.surfaceContainerHigh else Color.Unspecified,
+                            )
+                        val link = inline.link
+                        if (link != null && link.startsWith("memo:")) {
+                            val target = link.removePrefix("memo:")
+                            withLink(LinkAnnotation.Clickable(link, linkStyle) { ctx.app.go(Screen.Memo(target)) }) {
+                                withStyle(spanStyle) { append(inline.text) }
+                            }
+                        } else if (link != null) {
+                            withLink(LinkAnnotation.Url(link, linkStyle)) { withStyle(spanStyle) { append(inline.text) } }
+                        } else {
+                            withStyle(spanStyle) { append(inline.text) }
+                        }
                     }
+                    is Inline.Tag -> {
+                        val display = "#${inline.name}"
+                        val len = display.length
+                        val span = (inline.to - inline.from).coerceAtLeast(0)
+                        for (i in 0 until len) {
+                            map.add(if (span == len) inline.from + i else inline.from + (i * span) / len)
+                        }
+                        tail = inline.to
+                        withLink(
+                            LinkAnnotation.Clickable(inline.tag, TextLinkStyles(SpanStyle(color = colors.primary))) {
+                                ctx.app.filter = MemoFilter(tag = inline.tag)
+                                ctx.app.home()
+                            },
+                        ) { append(display) }
+                    }
+                    is Inline.Break -> {
+                        map.add(inline.from)
+                        tail = inline.to
+                        append("\n")
+                    }
+                    is Inline.Image -> {}
                 }
-                is Inline.Tag ->
-                    withLink(
-                        LinkAnnotation.Clickable(inline.tag, TextLinkStyles(SpanStyle(color = colors.primary))) {
-                            ctx.app.filter = MemoFilter(tag = inline.tag)
-                            ctx.app.home()
-                        },
-                    ) { append("#${inline.name}") }
-                Inline.Break -> append("\n")
-                is Inline.Image -> {}
             }
         }
-    }
+    map.add(tail)
+    return MappedText(text, map.toIntArray())
 }
 
 /** Code with its highlight tokens coloured, in the web app's palette (web/src/app.css). */

@@ -2,6 +2,7 @@ package memo.ui
 
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -114,9 +115,33 @@ object Icons {
         arcTo(3.5f, 3.5f, 0f, false, true, 5f, 13f)
         lineTo(7f, 11f)
     }
+    val Delete = icon("delete") {
+        moveTo(4f, 7f)
+        lineTo(20f, 7f)
+        moveTo(9f, 7f)
+        lineTo(9f, 4f)
+        lineTo(15f, 4f)
+        lineTo(15f, 7f)
+        moveTo(6f, 7f)
+        lineTo(7f, 20f)
+        lineTo(17f, 20f)
+        lineTo(18f, 7f)
+        moveTo(10f, 11f)
+        lineTo(10f, 16f)
+        moveTo(14f, 11f)
+        lineTo(14f, 16f)
+    }
 }
 
 @Composable
-fun IconAction(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick, enabled = enabled) { Icon(icon, contentDescription = label) }
+fun IconAction(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    tint: Color? = null,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick, enabled = enabled) {
+        Icon(icon, contentDescription = label, tint = tint ?: LocalContentColor.current)
+    }
 }

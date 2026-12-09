@@ -12,6 +12,7 @@
     ontask,
     ontag,
     onimage,
+    onedit,
   }: {
     memoId: string;
     body: string;
@@ -20,6 +21,7 @@
     ontask?: (offset: number) => void;
     ontag?: (tag: string) => void;
     onimage?: (attachment: AttachmentView) => void;
+    onedit?: (offset: number, clientY: number) => void;
   } = $props();
 
   let html = $state("");
@@ -69,33 +71,151 @@
     }
   }
 
+  function parseRange(el: HTMLElement | null | undefined): [number, number] | null {
+    const raw = el?.dataset.r;
+    if (!raw) return null;
+    const sep = raw.indexOf(":");
+    if (sep < 0) return null;
+    const from = Number(raw.slice(0, sep));
+    const to = Number(raw.slice(sep + 1));
+    return Number.isFinite(from) && Number.isFinite(to) ? [from, to] : null;
+  }
+
+  function caretAtPoint(x: number, y: number): { node: Node; offset: number } | null {
+    const doc = document as Document & {
+      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+    };
+    if (doc.caretPositionFromPoint) {
+      const pos = doc.caretPositionFromPoint(x, y);
+      if (pos) return { node: pos.offsetNode, offset: pos.offset };
+    }
+    if (doc.caretRangeFromPoint) {
+      const range = doc.caretRangeFromPoint(x, y);
+      if (range) return { node: range.startContainer, offset: range.startOffset };
+    }
+    return null;
+  }
+
+  function resolveOffset(event: MouseEvent): number {
+    const caret = caretAtPoint(event.clientX, event.clientY);
+    const caretEl = caret
+      ? caret.node.nodeType === Node.ELEMENT_NODE
+        ? (caret.node as HTMLElement)
+        : caret.node.parentElement
+      : null;
+    const targetEl = event.target as HTMLElement;
+
+    const pre = (caretEl && container.contains(caretEl) ? caretEl : targetEl).closest<HTMLElement>("pre[data-lines]");
+    if (pre && container.contains(pre)) {
+      const lines = pre.dataset.lines ? pre.dataset.lines.split(",").filter(Boolean).map(Number) : [];
+      const codeEl = pre.querySelector("code") ?? pre;
+      if (lines.length > 0 && caret && codeEl.contains(caret.node)) {
+        const range = document.createRange();
+        range.setStart(codeEl, 0);
+        range.setEnd(caret.node, caret.offset);
+        const rawLines = range.toString().split("\n");
+        if (rawLines.length > lines.length) {
+          const last = lines.length - 1;
+          const codeText = codeEl.textContent?.replace(/\n$/, "") ?? "";
+          const lastLine = codeText.split("\n")[last] ?? "";
+          return lines[last] + lastLine.length;
+        }
+        const lineIdx = rawLines.length - 1;
+        return lines[lineIdx] + rawLines[lineIdx].length;
+      }
+      const r = parseRange(pre);
+      return r ? r[1] : body.length;
+    }
+
+    if (caret && container.contains(caret.node) && caret.node.nodeType === Node.TEXT_NODE) {
+      const parent = caret.node.parentElement;
+      const owner = parent?.closest<HTMLElement>("[data-r]");
+      if (owner && container.contains(owner)) {
+        const r = parseRange(owner);
+        if (r) {
+          const [from, to] = r;
+          if (owner.tagName === "A") {
+            const rect = owner.getBoundingClientRect();
+            return event.clientX < (rect.left + rect.right) / 2 ? from : to;
+          }
+          const len = caret.node.textContent?.length ?? 0;
+          if (owner === parent && (owner.tagName === "SPAN" || owner.tagName === "CODE")) {
+            if (to - from === len) return from + caret.offset;
+            if (len === 0) return from;
+            return from + Math.round((caret.offset / len) * (to - from));
+          }
+          const rect = owner.getBoundingClientRect();
+          return event.clientX < rect.left ? from : to;
+        }
+      }
+    }
+
+    const scope = targetEl.closest<HTMLElement>("[data-r]");
+    const searchRoot = scope && container.contains(scope) ? scope : container;
+    const inlineLeaves = [...searchRoot.querySelectorAll<HTMLElement>("span[data-r], code[data-r], a[data-r]")];
+    let bestOnLine: { rect: DOMRect; r: [number, number] } | null = null;
+    for (const el of inlineLeaves) {
+      const r = parseRange(el);
+      if (!r) continue;
+      for (const rect of el.getClientRects()) {
+        if (rect.top <= event.clientY && rect.bottom >= event.clientY) {
+          if (!bestOnLine || (rect.left <= event.clientX && rect.right >= bestOnLine.rect.right)) {
+            bestOnLine = { rect, r };
+          }
+        }
+      }
+    }
+    if (bestOnLine) {
+      return event.clientX < bestOnLine.rect.left ? bestOnLine.r[0] : bestOnLine.r[1];
+    }
+    const blockRange = parseRange(scope && container.contains(scope) ? scope : null);
+    if (blockRange) return blockRange[1];
+    return body.length;
+  }
+
   function click(event: MouseEvent) {
     const target = event.target as HTMLElement;
     const memoLink = target.closest<HTMLAnchorElement>("a[data-memo]");
     if (memoLink) {
       event.preventDefault();
       go(`/memo/${memoLink.dataset.memo}`);
-    } else if (target instanceof HTMLInputElement && target.dataset.task) {
-      event.preventDefault();
-      ontask?.(Number(target.dataset.task));
-    } else if (target.classList.contains("tag") && target.dataset.tag) {
-      ontag?.(target.dataset.tag);
-    } else if (target instanceof HTMLImageElement && target.dataset.attachment) {
-      const attachment = attachments.find((a) => a.id === target.dataset.attachment);
-      if (attachment) onimage?.(attachment);
-    } else if (backend.native) {
-      // The desktop window does not open new windows: links go to the default browser.
-      const link = target.closest("a[href]");
-      if (link instanceof HTMLAnchorElement) {
+      return;
+    }
+    const link = target.closest<HTMLAnchorElement>("a[href]");
+    if (link) {
+      if (backend.native) {
+        // The desktop window does not open new windows: links go to the default browser.
         event.preventDefault();
         backend.openLink(link.href);
       }
+      return;
     }
+    if (target instanceof HTMLInputElement && target.dataset.task) {
+      event.preventDefault();
+      ontask?.(Number(target.dataset.task));
+      return;
+    }
+    const tag = target.closest<HTMLElement>(".tag[data-tag]");
+    if (tag?.dataset.tag) {
+      ontag?.(tag.dataset.tag);
+      return;
+    }
+    if (target instanceof HTMLImageElement && target.dataset.attachment) {
+      const attachment = attachments.find((a) => a.id === target.dataset.attachment);
+      if (attachment) onimage?.(attachment);
+      return;
+    }
+    if (!writable || !onedit) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;
+    onedit(resolveOffset(event), event.clientY);
   }
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="markdown" bind:this={container} onclick={click} role="presentation">
+<div class="markdown" class:editable={writable && !!onedit} bind:this={container} onclick={click} role="presentation">
   <!-- Safe: memo_core::render escapes raw HTML and allows only safe links. -->
   {@html html}
 </div>

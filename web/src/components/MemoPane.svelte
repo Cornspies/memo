@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { dateTime, when } from "../lib/format";
   import { app, backend, clearFilter, errorCode, errorText, filter, go, toast } from "../lib/state.svelte";
   import type { AttachmentView, MemoDetail, MemoSummary } from "../lib/types";
@@ -27,6 +27,7 @@
   let saved = "";
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let textarea = $state<HTMLTextAreaElement | null>(null);
+  let contentEl = $state<HTMLDivElement | null>(null);
   let dialog = $state<"share" | "history" | "link" | null>(null);
   let viewing = $state<AttachmentView | null>(null);
   let attaching = $state(0);
@@ -108,9 +109,34 @@
     if (stay) await refresh();
   }
 
-  function startEdit() {
+  function startEdit(cursor?: number, clickY?: number) {
     editing = true;
-    queueMicrotask(() => textarea?.focus());
+    void tick().then(() => {
+      if (!textarea) return;
+      const pos = cursor !== undefined ? Math.max(0, Math.min(cursor, text.length)) : text.length;
+      if (cursor !== undefined && clickY !== undefined) {
+        // Measure wrapped Y position of `pos` inside textarea without inline styles.
+        textarea.value = `${text.slice(0, pos)}\u200b`;
+        const cursorBottom = textarea.scrollHeight;
+        textarea.value = text;
+        textarea.focus({ preventScroll: true });
+        textarea.setSelectionRange(pos, pos);
+        const lh = parseFloat(getComputedStyle(textarea).lineHeight) || 22;
+        const targetY = Math.max(lh, Math.min(clickY, textarea.clientHeight - lh));
+        textarea.scrollTop = Math.max(0, cursorBottom - targetY);
+      } else {
+        textarea.focus();
+        textarea.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  function contentClick(event: MouseEvent) {
+    if (editing || !writable || memo?.undecoded || event.target !== contentEl) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;
+    startEdit(text.length);
   }
 
   $effect(() => {
@@ -249,7 +275,7 @@
         </button>
         <button onclick={() => (dialog = "link")}>Link memo</button>
       {:else if writable}
-        <button class="primary" onclick={startEdit}>Edit</button>
+        <button class="primary" onclick={() => startEdit()}>Edit</button>
       {/if}
       <span class="spacer"></span>
       {#if !editing}
@@ -276,7 +302,9 @@
       {/if}
     </header>
 
-    <div class="content">
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="content" bind:this={contentEl} onclick={contentClick}>
       {#if memo.undecoded === "missing_key"}
         <p class="notice warning">Waiting for memo key. Try syncing again.</p>
       {:else if memo.undecoded === "undecryptable"}
@@ -320,9 +348,12 @@
             ontask={(offset) => act(() => backend.toggleTask(id, offset))}
             ontag={showTag}
             onimage={(a) => (viewing = a)}
+            onedit={(offset, clientY) => startEdit(offset, clientY - (contentEl?.getBoundingClientRect().top ?? 0))}
           />
         {:else if !memo.undecoded}
-          <p class="muted">Empty memo.</p>
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <p class="muted" class:editable-empty={writable} onclick={() => writable && startEdit(0)}>Empty memo.</p>
         {/if}
       {/if}
       {#if memo.linked_from.length && !editing}
@@ -402,6 +433,9 @@
   }
   .content > :global(.markdown) {
     max-width: 760px;
+  }
+  .editable-empty {
+    cursor: text;
   }
   .editor {
     flex: 1;

@@ -154,11 +154,13 @@ fun JSONObject.toEvent() =
         userId = str("user_id"),
     )
 
-fun JSONObject.toBlock(): Block =
-    when (getString("type")) {
-        "paragraph" -> Block.Paragraph(getJSONArray("content").map { it.toInline() })
-        "heading" -> Block.Heading(getInt("level"), getJSONArray("content").map { it.toInline() })
-        "quote" -> Block.Quote(getJSONArray("blocks").map { it.toBlock() })
+fun JSONObject.toBlock(): Block {
+    val from = optInt("from")
+    val to = optInt("to")
+    return when (getString("type")) {
+        "paragraph" -> Block.Paragraph(getJSONArray("content").map { it.toInline() }, from, to)
+        "heading" -> Block.Heading(getInt("level"), getJSONArray("content").map { it.toInline() }, from, to)
+        "quote" -> Block.Quote(getJSONArray("blocks").map { it.toBlock() }, from, to)
         "list" ->
             Block.ListBlock(
                 if (isNull("start")) null else getLong("start"),
@@ -168,25 +170,38 @@ fun JSONObject.toBlock(): Block =
                         item.getJSONArray("blocks").map { it.toBlock() },
                     )
                 },
+                from,
+                to,
             )
         "code" ->
             Block.Code(
                 getString("text"),
                 optJSONArray("spans")?.map { CodeSpan(it.getString("text"), it.str("token")) } ?: emptyList(),
+                optJSONArray("lines")?.let { arr -> (0 until arr.length()).map { arr.getInt(it) } } ?: emptyList(),
+                from,
+                to,
             )
         "table" -> {
             fun cells(row: JSONArray) = (0 until row.length()).map { row.getJSONArray(it).map { c -> c.toInline() } }
             val rows = getJSONArray("rows")
-            Block.Table(cells(getJSONArray("head")), (0 until rows.length()).map { cells(rows.getJSONArray(it)) })
+            Block.Table(
+                cells(getJSONArray("head")),
+                (0 until rows.length()).map { cells(rows.getJSONArray(it)) },
+                from,
+                to,
+            )
         }
-        else -> Block.Rule
+        else -> Block.Rule(from, to)
     }
+}
 
-fun JSONObject.toInline(): Inline =
-    when (getString("type")) {
-        "tag" -> Inline.Tag(getString("name"), getString("tag"))
-        "break" -> Inline.Break
-        "image" -> Inline.Image(getString("attachment"), getString("alt"))
+fun JSONObject.toInline(): Inline {
+    val from = optInt("from")
+    val to = optInt("to")
+    return when (getString("type")) {
+        "tag" -> Inline.Tag(getString("name"), getString("tag"), from, to)
+        "break" -> Inline.Break(from, to)
+        "image" -> Inline.Image(getString("attachment"), getString("alt"), from, to)
         else ->
             Inline.Text(
                 text = getString("text"),
@@ -195,5 +210,8 @@ fun JSONObject.toInline(): Inline =
                 strike = optBoolean("strike"),
                 code = optBoolean("code"),
                 link = str("link"),
+                from = from,
+                to = to,
             )
     }
+}

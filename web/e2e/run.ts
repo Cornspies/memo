@@ -129,6 +129,33 @@ try {
   await synced(alice);
   check(true, "task toggled from the rendered view");
 
+  // Clicking inside a rendered memo starts editing at that spot; clicking a link does not.
+  const linkClicked = await alice.eval(`(() => {
+    const a = document.querySelector('.markdown a[href="https://example.org"]');
+    a.addEventListener("click", (e) => e.preventDefault(), { once: true });
+    const r = a.getBoundingClientRect();
+    a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: (r.left + r.right) / 2, clientY: (r.top + r.bottom) / 2 }));
+    return !document.querySelector("textarea.editor");
+  })()`);
+  check(linkClicked, "clicking a link does not start editing");
+
+  await alice.eval(`(() => {
+    const span = [...document.querySelectorAll(".markdown span[data-r]")].find((s) => s.textContent === "eggs");
+    const range = document.createRange();
+    range.setStart(span.firstChild, 2);
+    range.setEnd(span.firstChild, 3);
+    const r = range.getBoundingClientRect();
+    span.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: r.left + 1, clientY: (r.top + r.bottom) / 2 }));
+  })()`);
+  await alice.until(`document.querySelector("textarea.editor")`, "editor on click");
+  const atClick = await alice.eval(`(() => {
+    const t = document.querySelector("textarea.editor");
+    return [t.selectionStart, t.selectionEnd, t.value.slice(t.selectionStart, t.selectionStart + 2)];
+  })()`);
+  check(atClick[0] === atClick[1] && atClick[2] === "gs", `click-to-edit placed cursor at clicked spot (${JSON.stringify(atClick)})`);
+  await alice.button("Done");
+  await alice.until(`document.querySelector(".markdown h1")`, "rendered after click-to-edit");
+
   section("image");
   await alice.button("Edit", ".toolbar");
   await alice.until(`document.querySelector("textarea.editor")`, "editor");
@@ -304,6 +331,30 @@ try {
   await alice.button("Done");
   await alice.until(`document.querySelector(".markdown .hl-keyword")`, "highlighted code");
   check((await alice.text(".markdown .hl-keyword")) === "fn", "code is highlighted");
+  await alice.eval(`(() => {
+    const code = document.querySelector(".markdown pre code");
+    const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walk.nextNode())) {
+      const idx = node.textContent.indexOf("main");
+      if (idx >= 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + 1);
+        const r = range.getBoundingClientRect();
+        node.parentElement.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: r.left + 1, clientY: (r.top + r.bottom) / 2 }));
+        break;
+      }
+    }
+  })()`);
+  await alice.until(`document.querySelector("textarea.editor")`, "editor on code click");
+  const atCode = await alice.eval(`(() => {
+    const t = document.querySelector("textarea.editor");
+    return t.value.slice(t.selectionStart, t.selectionStart + 6);
+  })()`);
+  check(atCode === "main()", `click inside code block placed cursor at spot (${JSON.stringify(atCode)})`);
+  await alice.button("Done");
+  await alice.until(`document.querySelector(".markdown .hl-keyword")`, "rendered code after click-to-edit");
   await newMemo("# Index\n\nSee ");
   await alice.button("Link memo");
   await alice.until(`[...document.querySelectorAll("dialog .results button")].some((b) => b.innerText.includes("Snippet"))`, "memo picker");

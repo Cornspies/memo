@@ -46,6 +46,7 @@ class AppState(val backend: Backend, val platform: Platform, val scope: Coroutin
     val snackbar = SnackbarHostState()
     var filter by mutableStateOf(MemoFilter())
     var theme by mutableStateOf(backend.theme)
+    var onBack: (() -> Boolean)? = null
 
     fun go(screen: Screen) {
         // Back on a memo just created, it opens like any other, not in the editor.
@@ -61,6 +62,7 @@ class AppState(val backend: Backend, val platform: Platform, val scope: Coroutin
 
     /** False when there is nothing to go back to: the app closes. */
     fun back(): Boolean {
+        if (onBack?.invoke() == true) return true
         if (stack.size <= 1) return false
         stack.removeAt(stack.lastIndex)
         return true

@@ -105,6 +105,24 @@ try {
   await synced(app);
   check((await app.text(".markdown h1")) === "Desktop memo", "memo rendered by the Rust side");
 
+  await app.eval(`(() => {
+    const span = [...document.querySelectorAll(".markdown span[data-r]")].find((s) => s.textContent.includes("desktop"));
+    const idx = span.textContent.indexOf("desktop");
+    const range = document.createRange();
+    range.setStart(span.firstChild, idx);
+    range.setEnd(span.firstChild, idx + 1);
+    const r = range.getBoundingClientRect();
+    span.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: r.left + 1, clientY: (r.top + r.bottom) / 2 }));
+  })()`);
+  await app.until(`document.querySelector("textarea.editor")`, "editor on click");
+  const desktopCursor = await app.eval(`(() => {
+    const t = document.querySelector("textarea.editor");
+    return t.value.slice(t.selectionStart, t.selectionStart + 8);
+  })()`);
+  check(desktopCursor === "desktop.", `click-to-edit on desktop placed cursor at spot (${JSON.stringify(desktopCursor)})`);
+  await app.button("Done");
+  await app.until(`document.querySelector(".markdown h1")`, "rendered after desktop click-to-edit");
+
   section("image");
   await app.button("Edit", ".toolbar");
   await app.until(`document.querySelector("textarea.editor")`, "editor");

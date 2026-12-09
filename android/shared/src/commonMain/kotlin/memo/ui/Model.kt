@@ -171,20 +171,40 @@ data class SyncStatus(
 // ---- Rendered bodies: `memo_core::render::Block` ----
 
 sealed interface Block {
-    data class Paragraph(val content: List<Inline>) : Block
+    val from: Int
+    val to: Int
 
-    data class Heading(val level: Int, val content: List<Inline>) : Block
+    data class Paragraph(val content: List<Inline>, override val from: Int = 0, override val to: Int = 0) : Block
 
-    data class Quote(val blocks: List<Block>) : Block
+    data class Heading(val level: Int, val content: List<Inline>, override val from: Int = 0, override val to: Int = 0) :
+        Block
 
-    data class ListBlock(val start: Long?, val items: List<ListItem>) : Block
+    data class Quote(val blocks: List<Block>, override val from: Int = 0, override val to: Int = 0) : Block
+
+    data class ListBlock(
+        val start: Long?,
+        val items: List<ListItem>,
+        override val from: Int = 0,
+        override val to: Int = 0,
+    ) : Block
 
     /** `spans` split `text` by highlight token (null: plain) when the language is known. */
-    data class Code(val text: String, val spans: List<CodeSpan> = emptyList()) : Block
+    data class Code(
+        val text: String,
+        val spans: List<CodeSpan> = emptyList(),
+        val lines: List<Int> = emptyList(),
+        override val from: Int = 0,
+        override val to: Int = 0,
+    ) : Block
 
-    data class Table(val head: List<List<Inline>>, val rows: List<List<List<Inline>>>) : Block
+    data class Table(
+        val head: List<List<Inline>>,
+        val rows: List<List<List<Inline>>>,
+        override val from: Int = 0,
+        override val to: Int = 0,
+    ) : Block
 
-    data object Rule : Block
+    data class Rule(override val from: Int = 0, override val to: Int = 0) : Block
 }
 
 data class ListItem(val task: Task?, val blocks: List<Block>)
@@ -196,6 +216,9 @@ data class CodeSpan(val text: String, val token: String?)
 data class Task(val checked: Boolean, val offset: Int)
 
 sealed interface Inline {
+    val from: Int
+    val to: Int
+
     data class Text(
         val text: String,
         val bold: Boolean = false,
@@ -203,11 +226,14 @@ sealed interface Inline {
         val strike: Boolean = false,
         val code: Boolean = false,
         val link: String? = null,
+        override val from: Int = 0,
+        override val to: Int = 0,
     ) : Inline
 
-    data class Tag(val name: String, val tag: String) : Inline
+    data class Tag(val name: String, val tag: String, override val from: Int = 0, override val to: Int = 0) : Inline
 
-    data object Break : Inline
+    data class Break(override val from: Int = 0, override val to: Int = 0) : Inline
 
-    data class Image(val attachment: String, val alt: String) : Inline
+    data class Image(val attachment: String, val alt: String, override val from: Int = 0, override val to: Int = 0) :
+        Inline
 }

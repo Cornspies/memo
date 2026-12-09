@@ -273,6 +273,16 @@ dialog::backdrop {
   overflow-wrap: anywhere;
 }
 
+.markdown.editable {
+  cursor: text;
+}
+
+.markdown.editable a,
+.markdown.editable input[type="checkbox"],
+.markdown.editable .tag {
+  cursor: pointer;
+}
+
 .markdown > :first-child {
   margin-top: 0;
 }
