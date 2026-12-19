@@ -47,6 +47,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -71,8 +74,8 @@ class RenderContext(
     val attachments: List<AttachmentView>,
     /** Null when the body is read-only (or not the memo's current one). */
     val onToggle: ((Int) -> Unit)?,
-    /** Called with a UTF-16 character offset in the Markdown body when non-link content is tapped. */
-    val onEdit: ((Int) -> Unit)? = null,
+    /** Called with a UTF-16 character offset in the Markdown body and root Y tap coordinate when non-link content is tapped. */
+    val onEdit: ((Int, Float) -> Unit)? = null,
 )
 
 @Composable
@@ -140,21 +143,37 @@ private fun Block(ctx: RenderContext, block: Block) {
             }
         is Block.Code -> {
             val onEdit = ctx.onEdit
+            val padPx = with(LocalDensity.current) { 10.dp.toPx() }
             var layout by remember(block) { mutableStateOf<TextLayoutResult?>(null) }
+            var boxTop by remember { mutableFloatStateOf(0f) }
+            var textTop by remember { mutableFloatStateOf(0f) }
             val boxTap =
                 if (onEdit != null) {
-                    Modifier.pointerInput(block, onEdit) { detectTapGestures { onEdit(block.to) } }
+                    Modifier.onGloballyPositioned { boxTop = it.positionInRoot().y }
+                        .pointerInput(block, onEdit) {
+                            detectTapGestures { pos ->
+                                val result = layout
+                                val offset =
+                                    if (result != null) {
+                                        codeOffset(block, result, Offset(Float.MAX_VALUE, (pos.y - padPx).coerceAtLeast(0f)))
+                                    } else {
+                                        block.to
+                                    }
+                                onEdit(offset, boxTop + pos.y)
+                            }
+                        }
                 } else {
                     Modifier
                 }
             val textTap =
                 if (onEdit != null) {
-                    Modifier.pointerInput(block, onEdit) {
-                        detectTapGestures { pos ->
-                            val result = layout
-                            onEdit(if (result != null) codeOffset(block, result, pos) else block.to)
+                    Modifier.onGloballyPositioned { textTop = it.positionInRoot().y }
+                        .pointerInput(block, onEdit) {
+                            detectTapGestures { pos ->
+                                val result = layout
+                                onEdit(if (result != null) codeOffset(block, result, pos) else block.to, textTop + pos.y)
+                            }
                         }
-                    }
                 } else {
                     Modifier
                 }
@@ -189,8 +208,11 @@ private fun Block(ctx: RenderContext, block: Block) {
         is Block.Rule -> {
             val onEdit = ctx.onEdit
             if (onEdit != null) {
+                var ruleTop by remember { mutableFloatStateOf(0f) }
                 Box(
-                    Modifier.fillMaxWidth().pointerInput(block, onEdit) { detectTapGestures { onEdit(block.to) } }
+                    Modifier.fillMaxWidth()
+                        .onGloballyPositioned { ruleTop = it.positionInRoot().y }
+                        .pointerInput(block, onEdit) { detectTapGestures { pos -> onEdit(block.to, ruleTop + pos.y) } }
                         .padding(vertical = 4.dp),
                 ) { HorizontalDivider() }
             } else {
@@ -251,25 +273,28 @@ private fun Inlines(ctx: RenderContext, content: List<Inline>, style: TextStyle,
             val mapped = annotated(ctx, trimmed)
             if (mapped.text.isNotEmpty()) {
                 var layout by remember(mapped.text) { mutableStateOf<TextLayoutResult?>(null) }
+                var textTop by remember { mutableFloatStateOf(0f) }
                 val latestMapped by rememberUpdatedState(mapped)
                 val tapModifier =
                     if (onEdit != null) {
-                        Modifier.fillMaxWidth().pointerInput(trimmed, onEdit) {
-                            detectTapGestures { pos ->
-                                val result = layout ?: return@detectTapGestures
-                                val current = latestMapped
-                                val line = result.getLineForVerticalPosition(pos.y)
-                                val pastEnd = pos.x > result.getLineRight(line)
-                                if (!pastEnd && isHitOnLink(current.text, result, pos)) return@detectTapGestures
-                                val charIdx =
-                                    if (pastEnd) {
-                                        result.getLineEnd(line, visibleEnd = true)
-                                    } else {
-                                        result.getOffsetForPosition(pos)
-                                    }
-                                onEdit(current.offsets[charIdx.coerceIn(0, current.offsets.lastIndex)])
+                        Modifier.fillMaxWidth()
+                            .onGloballyPositioned { textTop = it.positionInRoot().y }
+                            .pointerInput(trimmed, onEdit) {
+                                detectTapGestures { pos ->
+                                    val result = layout ?: return@detectTapGestures
+                                    val current = latestMapped
+                                    val line = result.getLineForVerticalPosition(pos.y)
+                                    val pastEnd = pos.x > result.getLineRight(line)
+                                    if (!pastEnd && isHitOnLink(current.text, result, pos)) return@detectTapGestures
+                                    val charIdx =
+                                        if (pastEnd) {
+                                            result.getLineEnd(line, visibleEnd = true)
+                                        } else {
+                                            result.getOffsetForPosition(pos)
+                                        }
+                                    onEdit(current.offsets[charIdx.coerceIn(0, current.offsets.lastIndex)], textTop + pos.y)
+                                }
                             }
-                        }
                     } else {
                         Modifier
                     }

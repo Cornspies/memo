@@ -28,6 +28,7 @@
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let textarea = $state<HTMLTextAreaElement | null>(null);
   let contentEl = $state<HTMLDivElement | null>(null);
+  let rendered = $state<Rendered | null>(null);
   let dialog = $state<"share" | "history" | "link" | null>(null);
   let viewing = $state<AttachmentView | null>(null);
   let attaching = $state(0);
@@ -113,17 +114,32 @@
     editing = true;
     void tick().then(() => {
       if (!textarea) return;
+      if (contentEl) contentEl.scrollTop = 0;
       const pos = cursor !== undefined ? Math.max(0, Math.min(cursor, text.length)) : text.length;
       if (cursor !== undefined && clickY !== undefined) {
-        // Measure wrapped Y position of `pos` inside textarea without inline styles.
+        const rect = textarea.getBoundingClientRect();
+        const viewportH = textarea.clientHeight;
+        const hasScroll = textarea.scrollHeight > viewportH;
+        // Collapse height via CSS classes (CSP-safe) so scrollHeight measures the true
+        // wrapped Y position of `pos` even when `text.slice(0, pos)` is shorter than the viewport.
+        textarea.classList.add("measuring");
+        if (hasScroll) textarea.classList.add("measuring-scroll");
         textarea.value = `${text.slice(0, pos)}\u200b`;
         const cursorBottom = textarea.scrollHeight;
         textarea.value = text;
+        textarea.classList.remove("measuring", "measuring-scroll");
+
+        const lh = parseFloat(getComputedStyle(textarea).lineHeight) || 22;
+        const clickOffsetY = clickY - rect.top;
+        const targetY = Math.max(lh, Math.min(clickOffsetY, Math.max(lh, viewportH - lh)));
+        const scrollTop = Math.max(0, Math.round(cursorBottom - lh / 2 - targetY));
+
         textarea.focus({ preventScroll: true });
         textarea.setSelectionRange(pos, pos);
-        const lh = parseFloat(getComputedStyle(textarea).lineHeight) || 22;
-        const targetY = Math.max(lh, Math.min(clickY, textarea.clientHeight - lh));
-        textarea.scrollTop = Math.max(0, cursorBottom - targetY);
+        textarea.scrollTop = scrollTop;
+        requestAnimationFrame(() => {
+          if (textarea) textarea.scrollTop = scrollTop;
+        });
       } else {
         textarea.focus();
         textarea.setSelectionRange(pos, pos);
@@ -136,7 +152,13 @@
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) return;
-    startEdit(text.length);
+    const rect = rendered?.bounds();
+    if (rect && event.clientY <= rect.bottom) {
+      const clampedX = Math.max(rect.left + 1, Math.min(event.clientX, rect.right - 1));
+      startEdit(rendered!.offsetAt(clampedX, event.clientY), event.clientY);
+    } else {
+      startEdit(text.length, event.clientY);
+    }
   }
 
   $effect(() => {
@@ -341,6 +363,7 @@
       {:else}
         {#if memo.body.trim()}
           <Rendered
+            bind:this={rendered}
             memoId={id}
             body={memo.body}
             attachments={memo.attachments}
@@ -348,7 +371,7 @@
             ontask={(offset) => act(() => backend.toggleTask(id, offset))}
             ontag={showTag}
             onimage={(a) => (viewing = a)}
-            onedit={(offset, clientY) => startEdit(offset, clientY - (contentEl?.getBoundingClientRect().top ?? 0))}
+            onedit={(offset, clientY) => startEdit(offset, clientY)}
           />
         {:else if !memo.undecoded}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -439,7 +462,7 @@
   }
   .editor {
     flex: 1;
-    min-height: 300px;
+    min-height: 0;
     resize: none;
     border: none;
     padding: 0;
@@ -448,6 +471,15 @@
     font-size: 14px;
     line-height: 1.6;
     max-width: 760px;
+  }
+  .editor:global(.measuring) {
+    flex: none;
+    height: 0;
+    min-height: 0;
+    overflow-y: hidden;
+  }
+  .editor:global(.measuring-scroll) {
+    overflow-y: scroll;
   }
   .editor:focus-visible {
     outline: none;

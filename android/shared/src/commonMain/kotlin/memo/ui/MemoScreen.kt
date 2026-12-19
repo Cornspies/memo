@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,10 +46,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -162,6 +168,12 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
     var dialog by remember { mutableStateOf<String?>(null) }
     var attaching by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    val editScroll = rememberScrollState()
+    var editLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var bodyTop by remember { mutableFloatStateOf(0f) }
+    var pendingTapY by remember { mutableStateOf<Float?>(null) }
+    var keepCursorAboveIme by remember { mutableStateOf(false) }
+    val editorPaddingPx = with(LocalDensity.current) { 16.dp.toPx() }
 
     LaunchedEffect(version) { editor.refresh() }
     DisposableEffect(editor) {
@@ -169,6 +181,48 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
     }
     LaunchedEffect(editor.editing, editor.memo != null) {
         if (editor.editing && editor.memo != null) runCatching { focus.requestFocus() }
+    }
+    LaunchedEffect(editor.editing) {
+        if (!editor.editing) {
+            editLayout = null
+            pendingTapY = null
+            keepCursorAboveIme = false
+        }
+    }
+    LaunchedEffect(editor.editing, editLayout, editScroll.maxValue, editScroll.viewportSize, pendingTapY) {
+        val tapY = pendingTapY ?: return@LaunchedEffect
+        val layout = editLayout ?: return@LaunchedEffect
+        if (!editor.editing || editScroll.viewportSize <= 0 || editScroll.maxValue == Int.MAX_VALUE) return@LaunchedEffect
+        val pos = editor.text.selection.start.coerceIn(0, layout.layoutInput.text.length)
+        val rect = layout.getCursorRect(pos)
+        val viewportH = editScroll.viewportSize.toFloat()
+        val lineH = rect.height.coerceAtLeast(1f)
+        val targetY = tapY.coerceIn(lineH, (viewportH - lineH).coerceAtLeast(lineH))
+        val cursorCenter = editorPaddingPx + (rect.top + rect.bottom) / 2f
+        val targetScroll = (cursorCenter - targetY).roundToInt().coerceIn(0, editScroll.maxValue)
+        editScroll.scrollTo(targetScroll)
+        pendingTapY = null
+    }
+    LaunchedEffect(editor.editing, editScroll.viewportSize, keepCursorAboveIme) {
+        if (!editor.editing || !keepCursorAboveIme || pendingTapY != null) return@LaunchedEffect
+        val layout = editLayout ?: return@LaunchedEffect
+        val viewportH = editScroll.viewportSize
+        if (viewportH <= 0 || editScroll.maxValue == Int.MAX_VALUE) return@LaunchedEffect
+        val pos = editor.text.selection.start.coerceIn(0, layout.layoutInput.text.length)
+        val rect = layout.getCursorRect(pos)
+        val cursorTop = editorPaddingPx + rect.top
+        val cursorBottom = editorPaddingPx + rect.bottom
+        val margin = rect.height.coerceAtLeast(1f)
+        if (cursorBottom + margin > editScroll.value + viewportH) {
+            val target = (cursorBottom + margin - viewportH).roundToInt().coerceIn(0, editScroll.maxValue)
+            editScroll.scrollTo(target)
+        } else if (cursorTop - margin < editScroll.value) {
+            val target = (cursorTop - margin).roundToInt().coerceIn(0, editScroll.maxValue)
+            editScroll.scrollTo(target)
+        }
+    }
+    LaunchedEffect(editScroll.isScrollInProgress) {
+        if (editScroll.isScrollInProgress) keepCursorAboveIme = false
     }
 
     val memo = editor.memo
@@ -203,7 +257,11 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
                         IconAction(Icons.Link, "Link memo") { dialog = "link" }
                         IconAction(Icons.Check, "Done") { scope.launch { editor.finish(stay = true) } }
                     } else if (writable) {
-                        IconAction(Icons.Edit, "Edit") { editor.startEditing() }
+                        IconAction(Icons.Edit, "Edit") {
+                            pendingTapY = null
+                            keepCursorAboveIme = false
+                            editor.startEditing()
+                        }
                     }
                     if (memo != null) {
                         IconAction(Icons.More, "More") { menu = true }
@@ -213,18 +271,25 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
+        Column(
+            Modifier.padding(padding).fillMaxSize().imePadding()
+                .onGloballyPositioned { bodyTop = it.positionInRoot().y },
+        ) {
             when {
                 editor.missing -> Message("Memo not found.")
                 memo == null -> {}
                 editor.editing ->
                     BasicTextField(
                         editor.text,
-                        editor::changed,
+                        { value ->
+                            if (value.text != editor.text.text) keepCursorAboveIme = false
+                            editor.changed(value)
+                        },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        onTextLayout = { editLayout = it },
                         modifier =
-                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+                            Modifier.fillMaxSize().verticalScroll(editScroll).padding(16.dp)
                                 .focusRequester(focus),
                     )
                 else ->
@@ -242,23 +307,31 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
                                 } else {
                                     null
                                 }
-                            val onEdit: ((Int) -> Unit)? =
+                            val onEdit: ((Int, Float) -> Unit)? =
                                 if (writable && memo.summary.undecoded == null) {
-                                    { pos -> editor.startEditing(pos) }
+                                    { pos, rootY ->
+                                        pendingTapY = if (rootY.isNaN()) null else (rootY - bodyTop).coerceAtLeast(0f)
+                                        keepCursorAboveIme = !rootY.isNaN()
+                                        editor.startEditing(pos)
+                                    }
                                 } else {
                                     null
                                 }
                             if (memo.body.isBlank()) {
                                 Message(
                                     "Empty memo.",
-                                    if (onEdit != null) Modifier.fillMaxWidth().clickable { onEdit(0) } else Modifier,
+                                    if (onEdit != null) Modifier.fillMaxWidth().clickable { onEdit(0, Float.NaN) } else Modifier,
                                 )
                             }
                             Markdown(RenderContext(app, id, memo.attachments, toggle, onEdit), memo.body, Modifier.fillMaxWidth())
                             if (onEdit != null) {
+                                var spacerTop by remember { mutableFloatStateOf(0f) }
                                 Spacer(
                                     Modifier.fillMaxWidth().height(48.dp)
-                                        .pointerInput(memo.body, onEdit) { detectTapGestures { onEdit(memo.body.length) } },
+                                        .onGloballyPositioned { spacerTop = it.positionInRoot().y }
+                                        .pointerInput(memo.body, onEdit) {
+                                            detectTapGestures { pos -> onEdit(memo.body.length, spacerTop + pos.y) }
+                                        },
                                 )
                             }
                         }

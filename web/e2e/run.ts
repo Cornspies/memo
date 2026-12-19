@@ -427,6 +427,106 @@ try {
   await alice.button("System", ".themes");
   await alice.eval(`location.hash = "#/"`);
 
+  section("click-to-edit scroll alignment");
+  const longLines = Array.from(
+    { length: 45 },
+    (_, i) => `- [item ${i + 1}](https://example.org/very/long/url/path/with/many/segments/to/make/unparsed/markdown/much/larger/than/parsed/item-${i + 1}) marker-${i + 1}`,
+  );
+  await newMemo(`# Long links\n\n${longLines.join("\n")}`);
+  await alice.button("Done");
+  await alice.until(`document.querySelector(".markdown h1")?.innerText === "Long links"`, "long memo rendered");
+  await synced(alice);
+
+  // Helper: click a marker, wait a frame, and return cursor text, scrollTop, and measured screen alignment.
+  async function clickMarker(marker: string, scrollFirst: boolean) {
+    const clickY = await alice.eval(`(() => {
+      const span = [...document.querySelectorAll(".markdown span[data-r]")].find((s) => s.textContent.includes(${JSON.stringify(marker)}));
+      if (${scrollFirst}) span.scrollIntoView({ block: "center" });
+      const idx = span.textContent.indexOf(${JSON.stringify(marker)});
+      const range = document.createRange();
+      range.setStart(span.firstChild, idx);
+      range.setEnd(span.firstChild, idx + 1);
+      const r = range.getBoundingClientRect();
+      const cy = (r.top + r.bottom) / 2;
+      span.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: r.left + 1, clientY: cy }));
+      return cy;
+    })()`);
+    await alice.until(`document.querySelector("textarea.editor")`, `editor on ${marker}`);
+    await sleep(100);
+    return alice.eval(`(() => {
+      const t = document.querySelector("textarea.editor");
+      const pos = t.selectionStart;
+      const rect = t.getBoundingClientRect();
+      const scrollTop = t.scrollTop;
+      const clientH = t.clientHeight;
+      const fullH = t.scrollHeight;
+      const lh = parseFloat(getComputedStyle(t).lineHeight) || 22;
+      const hasScroll = fullH > clientH;
+      t.classList.add("measuring");
+      if (hasScroll) t.classList.add("measuring-scroll");
+      const saved = t.value;
+      t.value = saved.slice(0, pos) + "\\u200b";
+      const cursorBottom = t.scrollHeight;
+      t.value = saved;
+      t.classList.remove("measuring", "measuring-scroll");
+      t.scrollTop = scrollTop;
+      const cursorScreenY = rect.top + (cursorBottom - lh / 2 - scrollTop);
+      return {
+        snippet: saved.slice(pos, pos + ${marker.length}),
+        scrollTop,
+        clientH,
+        fullH,
+        lh,
+        cursorBottom,
+        clickY: ${clickY},
+        cursorScreenY,
+      };
+    })()`);
+  }
+
+  const nearTop = await clickMarker("marker-2", false);
+  check(
+    nearTop.fullH > nearTop.clientH &&
+      nearTop.snippet === "marker-2" &&
+      Math.abs(nearTop.cursorScreenY - nearTop.clickY) <= nearTop.lh * 2,
+    `click near top of long memo keeps cursor aligned (${JSON.stringify(nearTop)})`,
+  );
+  await alice.button("Done");
+  await alice.until(`document.querySelector(".markdown h1")`, "rendered after top click");
+
+  const midMemo = await clickMarker("marker-30", true);
+  check(
+    midMemo.snippet === "marker-30" &&
+      midMemo.scrollTop > 0 &&
+      Math.abs(midMemo.cursorScreenY - midMemo.clickY) <= midMemo.lh * 2,
+    `click in middle of long memo keeps cursor aligned (${JSON.stringify(midMemo)})`,
+  );
+  await alice.button("Done");
+  await alice.until(`document.querySelector(".markdown h1")`, "rendered after mid click");
+
+  // Clicking on .content margin right of a line should target that line, not jump to the end.
+  await alice.eval(`(() => {
+    const content = document.querySelector(".content");
+    content.scrollTop = 0;
+    const span = [...document.querySelectorAll(".markdown span[data-r]")].find((s) => s.textContent.includes("marker-5"));
+    const sr = span.getBoundingClientRect();
+    const cr = content.getBoundingClientRect();
+    const x = Math.min(cr.right - 4, document.querySelector(".markdown").getBoundingClientRect().right + 20);
+    content.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: (sr.top + sr.bottom) / 2 }));
+  })()`);
+  await alice.until(`document.querySelector("textarea.editor")`, "editor on margin click");
+  const marginAt = await alice.eval(`(() => {
+    const t = document.querySelector("textarea.editor");
+    return [t.selectionStart, t.value.length, t.value.slice(Math.max(0, t.selectionStart - 12), t.selectionStart + 12)];
+  })()`);
+  check(
+    marginAt[0] < marginAt[1] && marginAt[2].includes("marker-5"),
+    `clicking margin next to a line targets that line (${JSON.stringify(marginAt)})`,
+  );
+  await alice.button("Done");
+  await alice.until(`document.querySelector(".markdown h1")`, "rendered after margin click");
+  await alice.eval(`location.hash = "#/"`);
+
   section("phone width");
   await alice.viewport(390, 780);
   await sleep(300);

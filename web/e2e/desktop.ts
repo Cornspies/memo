@@ -232,6 +232,55 @@ try {
   await open(app, "Desktop memo");
   check(true, "unlocked; the memos stayed");
 
+  section("click-to-edit scroll alignment");
+  await app.button("New memo");
+  const longLines = Array.from(
+    { length: 45 },
+    (_, i) => `- [item ${i + 1}](https://example.org/very/long/url/path/with/many/segments/to/make/unparsed/markdown/much/larger/than/parsed/item-${i + 1}) marker-${i + 1}`,
+  );
+  await write(app, `# Long desktop\n\n${longLines.join("\n")}`);
+  const desktopTopClick = await app.eval(`(async () => {
+    const span = [...document.querySelectorAll(".markdown span[data-r]")].find((s) => s.textContent.includes("marker-2"));
+    const idx = span.textContent.indexOf("marker-2");
+    const range = document.createRange();
+    range.setStart(span.firstChild, idx);
+    range.setEnd(span.firstChild, idx + 1);
+    const r = range.getBoundingClientRect();
+    const clickY = (r.top + r.bottom) / 2;
+    span.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: r.left + 1, clientY: clickY }));
+    return clickY;
+  })()`);
+  await app.until(`document.querySelector("textarea.editor")`, "editor on long desktop click");
+  await sleep(100);
+  const desktopAligned = await app.eval(`(() => {
+    const t = document.querySelector("textarea.editor");
+    const pos = t.selectionStart;
+    const rect = t.getBoundingClientRect();
+    const scrollTop = t.scrollTop;
+    const clientH = t.clientHeight;
+    const fullH = t.scrollHeight;
+    const lh = parseFloat(getComputedStyle(t).lineHeight) || 22;
+    const hasScroll = fullH > clientH;
+    t.classList.add("measuring");
+    if (hasScroll) t.classList.add("measuring-scroll");
+    const saved = t.value;
+    t.value = saved.slice(0, pos) + "\\u200b";
+    const cursorBottom = t.scrollHeight;
+    t.value = saved;
+    t.classList.remove("measuring", "measuring-scroll");
+    t.scrollTop = scrollTop;
+    const cursorScreenY = rect.top + (cursorBottom - lh / 2 - scrollTop);
+    return { snippet: saved.slice(pos, pos + 8), fullH, clientH, lh, scrollTop, clickY: ${desktopTopClick}, cursorScreenY };
+  })()`);
+  check(
+    desktopAligned.fullH > desktopAligned.clientH &&
+      desktopAligned.snippet === "marker-2" &&
+      Math.abs(desktopAligned.cursorScreenY - desktopAligned.clickY) <= desktopAligned.lh * 2,
+    `desktop long-memo click-to-edit keeps cursor aligned (${JSON.stringify(desktopAligned)})`,
+  );
+  await app.button("Done");
+  await app.until(`document.querySelector(".markdown h1")`, "rendered after desktop long click");
+
   section("sign out");
   await app.go(`${APP}#/settings`);
   await app.until(`document.querySelector(".devices li")`, "devices");
