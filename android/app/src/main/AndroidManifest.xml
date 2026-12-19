@@ -5,6 +5,8 @@
 
     <application
         android:name=".MemoApp"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="memo"
         android:allowBackup="false"
         android:supportsRtl="true"
