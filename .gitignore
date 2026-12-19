@@ -12,3 +12,4 @@ build/
 /config.toml
 /memo-data
 .vscode/
+xcuserdata/

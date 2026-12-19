@@ -9,55 +9,49 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import org.json.JSONObject
+import memo.backend.Json
+import memo.backend.StoredAccount
+import memo.backend.jsonObj
 
 /**
  * Signed-in account credentials stored in `noBackupFilesDir`, encrypted by Android Keystore
  * (`docs/crypto.md#account-flows`).
  */
-data class Account(
-    val server: String,
-    val username: String,
-    val userId: String,
-    val token: String,
-    /** The `secrets` memo-core returned when the account was opened. */
-    val secrets: JSONObject,
-)
-
 class AccountFile(context: Context) {
     private val file = File(context.noBackupFilesDir, "account")
 
-    fun read(): Account? {
+    fun read(): StoredAccount? {
         if (!file.exists()) return null
         return try {
             val bytes = file.readBytes()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_LEN))
-            val json = JSONObject(String(cipher.doFinal(bytes, IV_LEN, bytes.size - IV_LEN), Charsets.UTF_8))
-            Account(
-                json.getString("server"),
-                json.getString("username"),
-                json.getString("user_id"),
-                json.getString("token"),
-                json.getJSONObject("secrets"),
+            val json = Json.parseObj(String(cipher.doFinal(bytes, IV_LEN, bytes.size - IV_LEN), Charsets.UTF_8))
+            StoredAccount(
+                json.reqStr("server"),
+                json.reqStr("username"),
+                json.reqStr("user_id"),
+                json.reqStr("token"),
+                json.reqObj("secrets"),
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // The Keystore key is gone (e.g. the device was reset): sign in again.
             null
         }
     }
 
-    fun write(account: Account) {
+    fun write(account: StoredAccount) {
         val json =
-            JSONObject()
-                .put("server", account.server)
-                .put("username", account.username)
-                .put("user_id", account.userId)
-                .put("token", account.token)
-                .put("secrets", account.secrets)
+            jsonObj(
+                "server" to account.server,
+                "username" to account.username,
+                "user_id" to account.userId,
+                "token" to account.token,
+                "secrets" to account.secrets,
+            )
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val sealed = cipher.iv + cipher.doFinal(json.toString().toByteArray())
+        val sealed = cipher.iv + cipher.doFinal(json.stringify().toByteArray())
         val tmp = File(file.path + ".tmp")
         tmp.writeBytes(sealed)
         tmp.renameTo(file)

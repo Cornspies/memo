@@ -7,31 +7,16 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.roundToInt
+import memo.backend.CleanedImage
+import memo.backend.EncodedImage
+import memo.backend.MAX_IMAGE
+import memo.backend.PreparedImage
+import memo.backend.THUMB_MIN_BYTES
+import memo.backend.THUMB_SIDE
 import memo.ui.BackendException
 
 // Image prep before encryption (`docs/crypto.md#attachments`): `memo-core` validates types and
 // strips metadata; Android rotates, downscales, converts HEIC, and builds thumbnails.
-
-private const val THUMB_SIDE = 512
-/** Below this, the original doubles as its own thumbnail. */
-private const val THUMB_MIN_BYTES = 256 * 1024
-const val MAX_IMAGE = 25 * 1024 * 1024
-const val DOWNSCALE_SIDE = 2560
-
-class Encoded(val mime: String, val width: Int, val height: Int, val bytes: ByteArray)
-
-class Prepared(val image: Encoded, val thumb: Encoded?)
-
-private class Cleaned(val encoded: Encoded, val orientation: Int)
-
-private fun clean(bytes: ByteArray): Cleaned {
-    val reply = Core.call("clean_image", data = bytes)
-    val meta = reply.obj
-    return Cleaned(
-        Encoded(meta.getString("mime"), meta.getInt("width"), meta.getInt("height"), reply.data ?: ByteArray(0)),
-        meta.getInt("orientation"),
-    )
-}
 
 private fun fit(width: Int, height: Int, side: Int): Pair<Int, Int> {
     val scale = minOf(1.0, side.toDouble() / max(width, height))
@@ -48,7 +33,7 @@ private fun decode(bytes: ByteArray, side: Int?): Bitmap =
                 decoder.setTargetSize(w, h)
             }
         }
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         throw BackendException("bad_image", "This file is not a supported image.")
     }
 
@@ -78,7 +63,7 @@ private fun encode(bitmap: Bitmap, mime: String, quality: Int): ByteArray {
 }
 
 /** `maxSide` downscales larger images (null: keep the size). GIFs are kept as they are. */
-fun prepareImage(input: ByteArray, maxSide: Int?): Prepared {
+fun prepareAndroidImage(input: ByteArray, maxSide: Int?, clean: (ByteArray) -> CleanedImage): PreparedImage {
     if (input.size > MAX_IMAGE) throw BackendException("too_large", "Images can be at most 25 MB.")
     val original =
         try {
@@ -97,13 +82,13 @@ fun prepareImage(input: ByteArray, maxSide: Int?): Prepared {
             bitmap = decode(input, maxSide)
             image = clean(encode(bitmap, image.mime, 90)).encoded
         }
-        var thumb: Encoded? = null
+        var thumb: EncodedImage? = null
         if (max(image.width, image.height) > THUMB_SIDE || image.bytes.size > THUMB_MIN_BYTES) {
             val small = decode(image.bytes, THUMB_SIDE)
             thumb = clean(encode(small, "image/webp", 80)).encoded
             small.recycle()
         }
-        return Prepared(image, thumb)
+        return PreparedImage(image, thumb)
     } finally {
         bitmap?.recycle()
     }

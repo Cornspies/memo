@@ -2161,6 +2161,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "memo-ios"
+version = "0.2.6"
+dependencies = [
+ "memo-native",
+]
+
+[[package]]
 name = "memo-native"
 version = "0.2.6"
 dependencies = [

@@ -53,7 +53,7 @@ Exact versions are set in `gradle/libs.versions.toml`, and all resolved artifact
 ## Layout
 
 ```
-shared/         Compose Multiplatform UI (`Backend` and `Platform` interfaces)
-app/            AndroidBackend (memo-core, HTTP, sync), keystore, images, WorkManager, MainActivity
+shared/         Compose Multiplatform UI, shared NativeBackend, and iosMain platform layer
+app/            AndroidHost (Keystore, HTTP, images, WorkManager), MainActivity
 build-rust.sh   builds libmemo.so into app/src/main/jniLibs
 ```

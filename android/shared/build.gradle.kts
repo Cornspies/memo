@@ -15,6 +15,21 @@ kotlin {
         minSdk = 30
     }
 
+    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.compilations.getByName("main") {
+            cinterops {
+                create("memo") {
+                    definitionFile.set(project.file("src/nativeInterop/cinterop/memo.def"))
+                    includeDirs.allHeaders(rootProject.file("../crates/ios/include"))
+                }
+            }
+        }
+        target.binaries.framework {
+            baseName = "MemoUI"
+            isStatic = true
+        }
+    }
+
     sourceSets {
         commonMain.dependencies {
             api(libs.compose.runtime)

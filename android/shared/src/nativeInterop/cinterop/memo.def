@@ -1,0 +1,2 @@
+headers = memo.h
+package = memo.ios.native
