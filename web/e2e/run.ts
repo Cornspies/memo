@@ -204,14 +204,15 @@ try {
   check((await bob.text(".pane footer"))?.includes("alice"), "bob sees who owns it");
 
   section("conflict");
+  // Bob still edits the old version: a client that changed nothing does not sync for minutes.
   for (const [tab, word] of [[alice, "Alice"], [bob, "Bob"]] as const) {
     await tab.button("Edit", ".toolbar");
     await tab.until(`document.querySelector("textarea.editor")`, "editor");
     await tab.eval(`(() => { const t = document.querySelector("textarea.editor"); t.value = t.value.replace("# Groceries", "# Groceries for ${word}"); t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await tab.button("Done");
+    await tab.button("Sync");
+    if (tab === alice) await synced(alice);
   }
-  await alice.button("Done");
-  await synced(alice);
-  await bob.button("Done");
   await bob.until(`document.querySelector(".conflict")`, "bob gets the conflict", 20000);
   check(!(await alice.eval(`!!document.querySelector(".conflict")`)), "only the later writer sees the conflict");
   await shot(bob, "05-conflict");
