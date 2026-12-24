@@ -1,12 +1,11 @@
 // `fetch` against the same-origin API. The session is the `memo_session` cookie; the browser
 // adds the `Origin` header the server checks on writes.
 
+import { version } from "../wasm/memo.js";
 import { BackendError } from "./types";
 
-const CLIENT = "web/0.1.0";
-
 export async function call(method: string, path: string, body?: string | Uint8Array): Promise<Response> {
-  const headers: Record<string, string> = { "Memo-Client": CLIENT };
+  const headers: Record<string, string> = { "Memo-Client": `web/${version()}` };
   if (typeof body === "string") headers["Content-Type"] = "application/json";
   else if (body) headers["Content-Type"] = "application/octet-stream";
   let response: Response;

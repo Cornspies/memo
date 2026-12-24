@@ -247,10 +247,12 @@ private fun Block(ctx: RenderContext, block: Block) {
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
             ) {
                 val bold = type.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                Row { block.head.forEach { Inlines(ctx, it, bold, Modifier.width(140.dp).padding(8.dp)) } }
+                val width = 140.dp
+                Row { block.head.forEach { Inlines(ctx, it, bold, Modifier.width(width).padding(8.dp)) } }
                 for (row in block.rows) {
-                    HorizontalDivider()
-                    Row { row.forEach { Inlines(ctx, it, type.bodyMedium, Modifier.width(140.dp).padding(8.dp)) } }
+                    // Content that scrolls has no width to fill, so a line needs the table's.
+                    HorizontalDivider(Modifier.width(width * block.head.size))
+                    Row { row.forEach { Inlines(ctx, it, type.bodyMedium, Modifier.width(width).padding(8.dp)) } }
                 }
             }
         is Block.Rule -> {

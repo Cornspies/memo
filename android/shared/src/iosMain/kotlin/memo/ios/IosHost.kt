@@ -11,17 +11,18 @@ import memo.backend.PreparedImage
 import memo.backend.StoredAccount
 import memo.ui.BackendException
 import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSBundle
 import platform.Foundation.NSCalendar
 import platform.Foundation.NSCalendarUnitDay
-import platform.Foundation.NSData
 import platform.Foundation.NSDate
+import platform.Foundation.NSFileHandle
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSLog
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSUserDomainMask
-import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.dateWithTimeIntervalSince1970
+import platform.Foundation.fileHandleForReadingAtPath
 import platform.Foundation.timeIntervalSince1970
 import platform.Network.nw_path_get_status
 import platform.Network.nw_path_monitor_create
@@ -60,7 +61,8 @@ internal class IosHost(
         get() = UIDevice.currentDevice.name.ifBlank { UIDevice.currentDevice.model }
 
     override val deviceKind: String = "ios"
-    override val clientHeader: String = "ios/0.1.0"
+    override val clientHeader: String =
+        "ios/${NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString")}"
     private val http = IosHttp(clientHeader)
     override val ioDispatcher = Dispatchers.IO
 
@@ -112,9 +114,11 @@ internal class IosHost(
     override fun readImageInput(reference: String, maxBytes: Int): ByteArray {
         val fm = NSFileManager.defaultManager
         return try {
-            val data =
-                NSData.dataWithContentsOfFile(reference)
-                    ?: throw BackendException("not_found", "The image cannot be read.")
+            val file = NSFileHandle.fileHandleForReadingAtPath(reference)
+            // One byte more than allowed is enough to see that it is too large.
+            val data = file?.readDataUpToLength(maxBytes.toULong() + 1u, error = null)
+            file?.closeAndReturnError(null)
+            if (data == null) throw BackendException("not_found", "The image cannot be read.")
             if (data.length > maxBytes.toULong()) {
                 throw BackendException("too_large", "Images can be at most 25 MB.")
             }

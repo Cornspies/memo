@@ -36,7 +36,9 @@ private class AndroidHost(private val context: Context) : NativeHost {
         }
 
     override val deviceKind: String = "android"
-    override val clientHeader: String = "android/0.1.0"
+    override val clientHeader: String by lazy {
+        "android/${context.packageManager.getPackageInfo(context.packageName, 0).versionName}"
+    }
     override val ioDispatcher = Dispatchers.IO
 
     override var downscale: Boolean

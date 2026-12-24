@@ -18,7 +18,7 @@ use ureq::{
     tls::{RootCerts, TlsConfig},
 };
 
-const CLIENT: &str = "desktop/0.1.0";
+const CLIENT: &str = concat!("desktop/", env!("CARGO_PKG_VERSION"));
 /// Larger than the 25 MB attachment limit plus framing overhead.
 const MAX_RESPONSE: u64 = 64 << 20;
 const KEYRING_SERVICE: &str = "memo";

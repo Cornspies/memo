@@ -67,6 +67,12 @@ fn password_keys(password: &str, prelogin: &str) -> JsResult<PasswordKeys> {
 
 // ---- Stateless helpers ----
 
+/// For the `Memo-Client` header.
+#[wasm_bindgen]
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").into()
+}
+
 #[wasm_bindgen]
 pub fn password_problem(password: &str) -> Option<String> {
     memo_core::check_password_policy(password).err().map(|e| e.to_string())

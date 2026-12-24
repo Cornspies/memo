@@ -90,15 +90,16 @@ internal class IosPlatform : Platform {
                             result.complete(null)
                             return
                         }
-                        provider.loadDataRepresentationForTypeIdentifier(UTTypeImage.identifier) { data, _ ->
+                        // As a file: the image may be too large for memory. iOS deletes it after this callback.
+                        provider.loadFileRepresentationForTypeIdentifier(UTTypeImage.identifier) { file, _ ->
                             activePickerDelegate = null
-                            if (data == null) {
+                            if (file == null) {
                                 result.complete(null)
-                                return@loadDataRepresentationForTypeIdentifier
+                                return@loadFileRepresentationForTypeIdentifier
                             }
                             val path = NSTemporaryDirectory() + "memo-pick-${NSUUID().UUIDString}.img"
                             val url = NSURL.fileURLWithPath(path)
-                            val ok = data.writeToURL(url, atomically = true)
+                            val ok = NSFileManager.defaultManager.copyItemAtURL(file, toURL = url, error = null)
                             result.complete(if (ok) path else null)
                         }
                     }
