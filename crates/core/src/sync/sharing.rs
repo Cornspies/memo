@@ -109,8 +109,9 @@ pub fn apply_revoke<S: Store>(store: &mut S, prepared: PreparedRevoke, response:
         access.keys.insert(request.new_key_version, new_key);
         access.lost_key = None;
         access.members.retain(|m| !request.user_ids.contains(&m.user_id));
-        memo.server_version = response.version;
-        memo.key_version = request.new_key_version;
+        if let Some(base) = memo.base.take() {
+            memo.set_base(response.version, request.new_key_version, base);
+        }
         memo.highest_seen_version = memo.highest_seen_version.max(response.version);
         store.put_access(&access)?;
         store.put_memo(&memo)?;

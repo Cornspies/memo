@@ -36,6 +36,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,10 +60,17 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 private const val SAVE_DELAY = 400L
+
+/** How many lines above and below the cursor [follow] compares. */
+private const val CONTEXT = 20
 
 /** Editor state scoped to the screen; `finish` runs on [AppState.scope] when closed. */
 private class Editor(val app: AppState, val id: String) {
@@ -70,29 +78,51 @@ private class Editor(val app: AppState, val id: String) {
     var missing by mutableStateOf(false)
     var editing by mutableStateOf(false)
     var text by mutableStateOf(TextFieldValue(""))
+
+    /** The text the editor started from: the body last saved (or loaded). */
     var saved = ""
     var saveJob: Job? = null
 
+    /** What the text field still shows and edits after [adopt], until it is drawn again. */
+    var shown: String? = null
+
+    /** Loads and saves run one at a time: each needs the [saved] of the one before. */
+    private val turn = Mutex()
+
     suspend fun refresh() {
-        if (editing) save()
-        val next =
-            try {
-                app.backend.memo(id)
-            } catch (e: BackendException) {
-                if (e.code == "not_found") missing = true else app.error(e)
-                return
-            }
-        // Sync may have merged a remote edit into the open draft.
-        if (!editing || next.body != saved) adopt(next.body)
-        memo = next
-        missing = false
-        if (next.conflictWith != null || !next.summary.writable) editing = false
+        turn.withLock {
+            saveNow()
+            val next =
+                try {
+                    app.backend.memo(id)
+                } catch (e: BackendException) {
+                    if (e.code == "not_found") missing = true else app.error(e)
+                    return
+                }
+            // Text typed while this loaded is merged by its own save.
+            if (text.text == saved && next.body != saved) adopt(next.body)
+            memo = next
+            missing = false
+            if (next.conflictWith != null || !next.summary.writable) editing = false
+        }
     }
 
     fun adopt(body: String) {
-        val cursor = text.selection.start.coerceAtMost(body.length)
-        text = TextFieldValue(body, TextRange(cursor))
+        val old = text
+        fun moved(offset: Int) = if (editing) follow(old.text, body, offset) else 0
+        text = TextFieldValue(body, TextRange(moved(old.selection.start), moved(old.selection.end)))
+        shown = old.text
         saved = body
+    }
+
+    /** An edit in the text field. */
+    fun typed(value: TextFieldValue) {
+        val old = shown ?: return changed(value)
+        // Made in the text from before [adopt]: go back to it, and merge again.
+        shown = null
+        saved = old
+        text = value
+        app.scope.launch { refresh() }
     }
 
     fun changed(value: TextFieldValue) {
@@ -109,18 +139,23 @@ private class Editor(val app: AppState, val id: String) {
 
     suspend fun save(prune: Boolean = false) {
         saveJob?.cancel()
+        turn.withLock { saveNow(prune) }
+    }
+
+    /** Never stops halfway: [saved] must match what is stored. */
+    private suspend fun saveNow(prune: Boolean = false) = withContext(NonCancellable) {
         val body = text.text
-        if (body == saved && !prune) return
+        if (body == saved && !prune) return@withContext
         try {
-            app.backend.edit(id, body, prune)
+            val conflict = app.backend.edit(id, saved, body, prune)
             saved = body
-        } catch (e: BackendException) {
-            if (e.code == "in_conflict") {
+            if (conflict) {
                 editing = false
                 app.notify(Notice(Tone.Warning, "This memo was edited elsewhere. Resolve the conflict first."))
-            } else {
-                app.error(e)
             }
+        } catch (e: BackendException) {
+            app.error(e)
+            if (!editing) text = TextFieldValue(saved)
         }
     }
 
@@ -160,6 +195,29 @@ private class Editor(val app: AppState, val id: String) {
         val body = value.text.substring(0, value.selection.min) + snippet + value.text.substring(value.selection.max)
         changed(TextFieldValue(body, TextRange(value.selection.min + snippet.length)))
     }
+}
+
+/**
+ * Where a cursor at [offset] in [before] belongs in [after], the same text with other lines changed: in the
+ * same line, and if there are several, in the one with the most of the same lines around it.
+ */
+private fun follow(before: String, after: String, offset: Int): Int {
+    val old = before.split('\n')
+    val now = after.split('\n')
+    val above = before.substring(0, offset).split('\n')
+    val row = above.lastIndex
+    val column = above[row].length
+    fun fit(at: Int): Int {
+        val up = (1..minOf(CONTEXT, row, at)).takeWhile { old[row - it] == now[at - it] }.size
+        val down = (1..minOf(CONTEXT, old.lastIndex - row, now.lastIndex - at)).takeWhile { old[row + it] == now[at + it] }.size
+        return up + down + if (now[at] == old[row]) 2 * CONTEXT + 1 else 0
+    }
+    // Of equal places, the one as far as before from the end that did not change.
+    val start = if ((0 until row).all { above[it] == now.getOrNull(it) }) row else now.size - old.size + row
+    val best = (listOf(start.coerceIn(now.indices)) + now.indices).maxBy { fit(it) }
+    val line = now[best]
+    val inLine = if (line.startsWith(above[row])) column else maxOf(0, line.length - old[row].length + column)
+    return now.take(best).sumOf { it.length + 1 } + inLine
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -283,12 +341,13 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
             when {
                 editor.missing -> Message("Memo not found.")
                 memo == null -> {}
-                editor.editing ->
+                editor.editing -> {
+                    SideEffect { editor.shown = null }
                     BasicTextField(
                         editor.text,
                         { value ->
                             if (value.text != editor.text.text) keepCursorAboveIme = false
-                            editor.changed(value)
+                            editor.typed(value)
                         },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -297,6 +356,7 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
                             Modifier.fillMaxSize().verticalScroll(editScroll).padding(16.dp)
                                 .focusRequester(focus),
                     )
+                }
                 else -> {
                     val toggle: ((Int) -> Unit)? =
                         if (writable) {
@@ -412,6 +472,7 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
                         dialog = null
                         app.run {
                             app.backend.leave(id)
+                            editor.editing = false
                             app.back()
                         }
                     }) { Text("Leave") }

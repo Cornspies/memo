@@ -185,8 +185,10 @@ pub enum Request {
         body: String,
         now: i64,
     },
+    /// `base` is the text the editor started from. Returns whether the memo is in conflict.
     Edit {
         memo_id: Uuid,
+        base: String,
         body: String,
         now: i64,
         prune: bool,
@@ -522,7 +524,7 @@ fn client_call(c: &mut Client, request: Request, data: Option<&[u8]>) -> Result<
         }
 
         Create { body, now } => reply(sync::create_memo(store, account, MemoPayload::new(body, now), now)?),
-        Edit { memo_id, body, now, prune } => reply(sync::edit_body(store, memo_id, &body, now, prune)?),
+        Edit { memo_id, base, body, now, prune } => reply(sync::edit_body(store, memo_id, &base, &body, now, prune)?),
         ToggleTask { memo_id, offset, now } => reply(sync::toggle_task(store, memo_id, offset, now)?),
         Delete { memo_id } => reply(sync::delete_memo(store, account, memo_id)?),
         SetState { memo_id, pinned, archived } => reply(sync::set_memo_state(store, memo_id, pinned, archived)?),

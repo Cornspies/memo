@@ -20,15 +20,8 @@ pub fn merge_memo(base: &MemoPayload, ours: &MemoPayload, theirs: &MemoPayload) 
     if theirs == base {
         return MemoMerge::Clean(ours.clone());
     }
-    let body = if ours.body == base.body {
-        theirs.body.clone()
-    } else if theirs.body == base.body || ours.body == theirs.body {
-        ours.body.clone()
-    } else {
-        match diffy::merge(&base.body, &ours.body, &theirs.body) {
-            Ok(body) => body,
-            Err(_) => return MemoMerge::Conflict,
-        }
+    let Some(body) = merge_body(&base.body, &ours.body, &theirs.body) else {
+        return MemoMerge::Conflict;
     };
     MemoMerge::Clean(MemoPayload {
         v: MEMO_PAYLOAD_VERSION,
@@ -36,6 +29,17 @@ pub fn merge_memo(base: &MemoPayload, ours: &MemoPayload, theirs: &MemoPayload) 
         edited_at: ours.edited_at.max(theirs.edited_at),
         attachments: merge_attachments(&base.attachments, &ours.attachments, &theirs.attachments),
     })
+}
+
+/// Merges line by line; `None` if the edits overlap.
+pub(crate) fn merge_body(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    if ours == base {
+        Some(theirs.into())
+    } else if theirs == base || ours == theirs {
+        Some(ours.into())
+    } else {
+        diffy::merge(base, ours, theirs).ok()
+    }
 }
 
 /// Keeps attachments present on either side and not removed from `base`; `theirs` wins on metadata edits.

@@ -602,10 +602,10 @@ class NativeBackend(private val host: NativeHost) : Backend {
     override suspend fun create(body: String): String =
         core { bridge.call("create", "body" to body, "now" to now()).string }.also { edited() }
 
-    override suspend fun edit(id: String, body: String, prune: Boolean) {
-        core { bridge.call("edit", "memo_id" to id, "body" to body, "now" to now(), "prune" to prune) }
-        edited()
-    }
+    override suspend fun edit(id: String, base: String, body: String, prune: Boolean): Boolean =
+        core {
+            bridge.call("edit", "memo_id" to id, "base" to base, "body" to body, "now" to now(), "prune" to prune).bool
+        }.also { edited() }
 
     override suspend fun toggleTask(id: String, offset: Int): Boolean {
         val done = core { bridge.call("toggle_task", "memo_id" to id, "offset" to offset, "now" to now()).bool }

@@ -55,6 +55,18 @@ impl MemoRecord {
     pub fn current(&self) -> Option<&MemoPayload> {
         self.local.as_ref().or(self.base.as_ref())
     }
+
+    /// Records what the server has. An open conflict is always with that version.
+    pub(crate) fn set_base(&mut self, version: u64, key_version: u32, payload: MemoPayload) {
+        if self.conflict.is_some() {
+            let theirs = payload.clone();
+            let conflict = Conflict { theirs, theirs_version: version, theirs_key_version: key_version };
+            self.conflict = self.local.is_some().then_some(conflict);
+        }
+        self.base = Some(payload);
+        self.server_version = version;
+        self.key_version = key_version;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

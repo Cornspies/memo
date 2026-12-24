@@ -622,7 +622,7 @@ export function nativeBackend(transport: Transport): Backend {
     attachment,
 
     create: (body) => change<string>("create", { body, now: now() }),
-    edit: (id, body, prune) => change("edit", { memo_id: id, body, now: now(), prune }),
+    edit: (id, base, body, prune) => change<boolean>("edit", { memo_id: id, base, body, now: now(), prune }),
     toggleTask: async (id, offset) => {
       const done = await coreValue<boolean>("toggle_task", { memo_id: id, offset, now: now() });
       if (done) await edited();

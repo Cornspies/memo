@@ -231,7 +231,11 @@ export interface Backend {
   ): Promise<{ bytes: Uint8Array; renderable: boolean } | null>;
 
   create(body: string): Promise<string>;
-  edit(id: string, body: string, prune: boolean): Promise<void>;
+  /**
+   * Saves the text of an editor that started from `base`, the body it last loaded or saved. Changes that
+   * arrived since are merged in. Returns whether the memo is in conflict.
+   */
+  edit(id: string, base: string, body: string, prune: boolean): Promise<boolean>;
   toggleTask(id: string, offset: number): Promise<boolean>;
   remove(id: string): Promise<void>;
   setState(id: string, pinned: boolean, archived: boolean): Promise<void>;

@@ -278,7 +278,7 @@ fn views_follow_the_store() {
     assert_eq!(views.tag_counts(&store).unwrap().len(), 1);
     assert_eq!(store.changes().generation(), generation);
 
-    client::edit_body(&mut store, id, "second", 2, false).unwrap();
+    client::edit_body(&mut store, id, "first #tag", "second", 2, false).unwrap();
     assert_eq!(views.memo_list(&store, &all).unwrap()[0].title, "second");
     assert!(views.tag_counts(&store).unwrap().is_empty());
 

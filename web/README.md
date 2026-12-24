@@ -27,7 +27,7 @@ For `bun run dev`, configure `memo-server` with `public_url = "http://localhost:
 
 ## End-to-end test
 
-`e2e/run.ts` runs against `../target/release/memo-server` in headless Firefox over WebDriver BiDi (`e2e/bidi.ts`), covering registration, editing, images, unlock after reload, sharing, conflicts, recovery, revision history, revocation, archiving, export, password changes, and mobile layout. Requires `firefox` on `PATH`:
+`e2e/run.ts` runs against `../target/release/memo-server` in headless Firefox over WebDriver BiDi (`e2e/bidi.ts`), covering registration, editing, images, unlock after reload, sharing, conflicts, merging into an open editor, recovery, revision history, revocation, archiving, export, password changes, and mobile layout. Requires `firefox` on `PATH`:
 
 ```sh
 bun run build && cargo build --release -p memo-server && bun run e2e

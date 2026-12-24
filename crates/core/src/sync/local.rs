@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::{
     ops::{self, transaction},
-    store::{AttachmentRecord, MemoRecord, PushError, StateRecord, Store, UndecodedReason},
+    store::{AttachmentRecord, Conflict, MemoRecord, PushError, StateRecord, Store, UndecodedReason},
     view::{FILTER_PREFIX, MemoFilter, open_revision},
 };
 use crate::{
@@ -14,6 +14,7 @@ use crate::{
     content::seal_attachment,
     envelope::AttachmentKind,
     keys::{AttachmentKey, MemoKey},
+    merge::merge_body,
     payload::{AttachmentRef, MemoPayload, ThumbRef},
     text,
 };
@@ -28,43 +29,62 @@ pub fn create_memo<S: Store>(store: &mut S, account: &UnlockedAccount, payload: 
 pub fn edit_memo<S: Store>(store: &mut S, id: Uuid, payload: MemoPayload) -> Result<()> {
     check_payload(&payload)?;
     transaction(store, |store| {
-        let mut memo = editable(store, id)?;
+        let memo = editable(store, id)?;
         if memo.conflict.is_some() {
             return Err(Error::InConflict);
         }
-        memo.local = (memo.base.as_ref() != Some(&payload)).then_some(payload);
-        if memo.push_error == Some(PushError::Invalid) {
-            memo.push_error = None;
-        }
-        store.put_memo(&memo)
+        put_local(store, memo, payload)
     })
 }
 
-/// Replaces the working body; `prune` removes unreferenced attachments (used on editor close).
-pub fn edit_body<S: Store>(store: &mut S, id: Uuid, body: &str, now: i64, prune: bool) -> Result<()> {
-    let memo = existing(store, id)?;
-    let current = memo.current().ok_or(Error::ReadOnly)?;
-    let mut payload = current.clone();
-    if payload.body != body {
-        payload.body = body.into();
-        payload.edited_at = now;
+/// Saves the text of an editor that started from `base`, merged with what changed in the memo since
+/// (`docs/sync.md#saving-an-open-editor`); `prune` removes unreferenced attachments (used on editor close).
+/// Returns whether the memo is in conflict.
+pub fn edit_body<S: Store>(store: &mut S, id: Uuid, base: &str, body: &str, now: i64, prune: bool) -> Result<bool> {
+    transaction(store, |store| {
+        let mut memo = existing(store, id)?;
+        let current = memo.current().ok_or(Error::ReadOnly)?;
+        let merged = merge_body(base, body, &current.body);
+        let overlaps = merged.is_none();
+        let mut payload = current.clone();
+        payload.body = merged.unwrap_or_else(|| body.into());
+        if payload.body != current.body {
+            payload.edited_at = now;
+        }
+        if prune {
+            payload.prune_attachments();
+        }
+        if &payload == current {
+            return Ok(memo.conflict.is_some());
+        }
+        memo = editable(store, id)?;
+        check_payload(&payload)?;
+        if overlaps && memo.conflict.is_none() {
+            memo.conflict = memo.base.clone().map(|theirs| Conflict {
+                theirs,
+                theirs_version: memo.server_version,
+                theirs_key_version: memo.key_version,
+            });
+        }
+        let in_conflict = memo.conflict.is_some();
+        put_local(store, memo, payload).map(|()| in_conflict)
+    })
+}
+
+fn put_local<S: Store>(store: &mut S, mut memo: MemoRecord, payload: MemoPayload) -> Result<()> {
+    let clean = memo.conflict.is_none() && memo.base.as_ref() == Some(&payload);
+    memo.local = (!clean).then_some(payload);
+    if memo.push_error == Some(PushError::Invalid) {
+        memo.push_error = None;
     }
-    if prune {
-        payload.prune_attachments();
-    }
-    if &payload == current {
-        return Ok(());
-    }
-    edit_memo(store, id, payload)
+    store.put_memo(&memo)
 }
 
 pub fn toggle_task<S: Store>(store: &mut S, id: Uuid, offset: usize, now: i64) -> Result<bool> {
     let memo = existing(store, id)?;
-    let body = memo.current().map(|p| p.body.as_str()).unwrap_or_default();
-    match text::toggle_task(body, offset) {
-        Some(body) => edit_body(store, id, &body, now, false).map(|()| true),
-        None => Ok(false),
-    }
+    let Some(current) = memo.current() else { return Ok(false) };
+    let Some(body) = text::toggle_task(&current.body, offset) else { return Ok(false) };
+    edit_memo(store, id, MemoPayload { body, edited_at: now, ..current.clone() }).map(|()| true)
 }
 
 pub fn restore_revision<S: Store>(store: &mut S, id: Uuid, revision: &Revision, now: i64) -> Result<()> {

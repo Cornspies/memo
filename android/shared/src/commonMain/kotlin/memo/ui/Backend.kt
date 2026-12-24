@@ -44,7 +44,11 @@ interface Backend {
     suspend fun image(memoId: String, attachmentId: String, kind: String): ImageBitmap?
 
     suspend fun create(body: String): String
-    suspend fun edit(id: String, body: String, prune: Boolean)
+    /**
+     * Saves the text of an editor that started from [base], the body it last loaded or saved. Changes that
+     * arrived since are merged in. Returns whether the memo is in conflict.
+     */
+    suspend fun edit(id: String, base: String, body: String, prune: Boolean): Boolean
     suspend fun toggleTask(id: String, offset: Int): Boolean
     suspend fun remove(id: String)
     suspend fun setState(id: String, pinned: Boolean, archived: Boolean)

@@ -469,9 +469,10 @@ const methods = {
     edited();
     return id;
   },
-  edit: (id: string, body: string, prune: boolean) => {
-    unlocked().edit_memo(id, body, now(), prune);
+  edit: (id: string, base: string, body: string, prune: boolean) => {
+    const conflict = unlocked().edit_memo(id, base, body, now(), prune);
     edited();
+    return conflict;
   },
   toggleTask: (id: string, offset: number) => {
     const done = unlocked().toggle_task(id, offset, now());

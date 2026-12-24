@@ -417,6 +417,11 @@ impl Device {
         edit_memo(&mut self.store, id, payload).unwrap();
     }
 
+    /// Saves an open editor that started from `base`; returns whether the memo is in conflict.
+    fn save(&mut self, id: Uuid, base: &str, text: &str) -> bool {
+        edit_body(&mut self.store, id, base, text, 5, false).unwrap()
+    }
+
     fn memo(&self, id: Uuid) -> MemoRecord {
         self.store.memo(id).unwrap().expect("memo exists")
     }
@@ -507,6 +512,141 @@ fn overlapping_edits_wait_for_the_user() {
     a1.sync(&mut server);
     assert_eq!(a1.body(id), "shopping: milk, eggs");
     assert!(clean(&a1, id) && clean(&a2, id));
+}
+
+#[test]
+fn an_open_editor_keeps_changes_that_arrive_meanwhile() {
+    let mut server = Server::new();
+    let alice = user(&mut server, "alice");
+    let (mut a1, mut a2) = (Device::new(&alice), Device::new(&alice));
+    let old = "one\ntwo\nthree\nfour\nfive";
+    let id = a1.create(old);
+    a1.sync(&mut server);
+    a2.sync(&mut server);
+
+    a2.edit(id, "ONE\ntwo\nthree\nfour\nfive");
+    a2.sync(&mut server);
+    a1.sync(&mut server);
+    assert_eq!(edit_body(&mut a1.store, id, old, old, 5, true), Ok(false));
+    assert_eq!(a1.body(id), "ONE\ntwo\nthree\nfour\nfive");
+    assert!(clean(&a1, id), "closing an editor in which nothing was typed is not an edit");
+
+    assert!(!a1.save(id, old, "one\ntwo\nthree\nfour\nfive, typed"));
+    assert_eq!(a1.body(id), "ONE\ntwo\nthree\nfour\nfive, typed");
+    // The editor has not shown the merge yet when more is typed.
+    assert!(!a1.save(id, "one\ntwo\nthree\nfour\nfive, typed", "one\ntwo\nthree\nfour\nfive, typed on"));
+    a1.sync(&mut server);
+    a2.sync(&mut server);
+    assert_eq!(a2.body(id), "ONE\ntwo\nthree\nfour\nfive, typed on");
+    assert_eq!(a1.body(id), a2.body(id));
+    assert!(clean(&a1, id) && clean(&a2, id));
+}
+
+#[test]
+fn text_typed_over_an_arriving_change_waits_for_the_user() {
+    let mut server = Server::new();
+    let alice = user(&mut server, "alice");
+    let (mut a1, mut a2) = (Device::new(&alice), Device::new(&alice));
+    let id = a1.create("- [ ] shopping");
+    a1.sync(&mut server);
+    a2.sync(&mut server);
+    a2.edit(id, "- [ ] shopping: milk");
+    a2.sync(&mut server);
+    a1.sync(&mut server);
+
+    assert!(a1.save(id, "- [ ] shopping", "- [ ] shopping: eg"));
+    assert!(a1.save(id, "- [ ] shopping: eg", "- [ ] shopping: eggs"), "the last words are not lost");
+    let memo = a1.memo(id);
+    assert_eq!(memo.current().unwrap().body, "- [ ] shopping: eggs");
+    assert_eq!(memo.conflict.unwrap().theirs.body, "- [ ] shopping: milk");
+    assert_eq!(toggle_task(&mut a1.store, id, 2, 5), Err(crate::Error::InConflict));
+    assert!(a1.sync(&mut server).is_empty());
+    assert_eq!(server.memos[&id].version, 2, "nothing is pushed until the user decides");
+
+    // More changes from elsewhere replace the other side.
+    a2.edit(id, "- [ ] shopping: milk, bread");
+    a2.sync(&mut server);
+    a1.sync(&mut server);
+    assert_eq!(a1.memo(id).conflict.unwrap().theirs.body, "- [ ] shopping: milk, bread");
+    resolve_with_body(&mut a1.store, id, "- [ ] shopping: milk, bread, eggs", 6).unwrap();
+    a1.sync(&mut server);
+    a2.sync(&mut server);
+    assert_eq!(a2.body(id), "- [ ] shopping: milk, bread, eggs");
+    assert!(clean(&a1, id) && clean(&a2, id));
+}
+
+/// `a1` merged a change from `a2` and is pushing the result. Before it hears back, its editor saves a text
+/// that started from before the merge and overlaps it.
+fn conflict_while_pushing(server: &mut Server, alice: &UnlockedAccount) -> (Device, Uuid, SyncSession) {
+    let (mut a1, mut a2) = (Device::new(alice), Device::new(alice));
+    let id = a1.create("one\ntwo\nthree");
+    a1.sync(server);
+    a2.sync(server);
+    a2.edit(id, "ONE\ntwo\nthree");
+    a2.sync(server);
+
+    a1.edit(id, "one\ntwo\nTHREE");
+    let mut session = SyncSession::start(&mut a1.store, &a1.account, 1000).unwrap();
+    let response = server.sync(alice.user_id, session.request());
+    assert_eq!(session.handle(&mut a1.store, &a1.account, response).unwrap(), Step::Send);
+    assert_eq!(a1.body(id), "ONE\ntwo\nTHREE");
+    assert!(a1.save(id, "one\ntwo\nTHREE", "one, typed\ntwo\nTHREE"));
+    assert_eq!(a1.memo(id).conflict.unwrap().theirs_version, 2);
+    (a1, id, session)
+}
+
+#[test]
+fn a_conflict_follows_a_push_that_was_on_its_way() {
+    let mut server = Server::new();
+    let alice = user(&mut server, "alice");
+    let (arrives, lost) = (conflict_while_pushing(&mut server, &alice), conflict_while_pushing(&mut server, &alice));
+    for ((mut a1, id, session), arrives) in [(arrives, true), (lost, false)] {
+        if arrives {
+            a1.finish(&mut server, session);
+        } else {
+            server.sync(alice.user_id, session.request());
+            drop(session);
+            a1.sync(&mut server);
+        }
+        let conflict = a1.memo(id).conflict.unwrap();
+        assert_eq!((conflict.theirs.body.as_str(), conflict.theirs_version), ("ONE\ntwo\nTHREE", 3));
+        assert_eq!(a1.body(id), "one, typed\ntwo\nTHREE");
+
+        resolve_with_body(&mut a1.store, id, "ONE, typed\ntwo\nTHREE", 6).unwrap();
+        a1.sync(&mut server);
+        assert!(clean(&a1, id), "the server takes the resolved text");
+        let mut a3 = Device::new(&alice);
+        a3.sync(&mut server);
+        assert_eq!(a3.body(id), "ONE, typed\ntwo\nTHREE");
+    }
+}
+
+#[test]
+fn an_open_conflict_survives_a_server_restore() {
+    let mut server = Server::new();
+    let alice = user(&mut server, "alice");
+    let (mut a1, mut a2) = (Device::new(&alice), Device::new(&alice));
+    let id = a1.create("shopping");
+    a1.sync(&mut server);
+    let backup = server.clone();
+    a1.edit(id, "shopping:");
+    a1.sync(&mut server);
+    a2.sync(&mut server);
+
+    a1.edit(id, "shopping: milk");
+    a2.edit(id, "shopping: eggs");
+    a1.sync(&mut server);
+    assert_eq!(a2.sync(&mut server), vec![SyncEvent::Conflict { memo_id: id }]);
+
+    // The version a2 is in conflict with is gone from the server.
+    server = Server { epoch: "epoch-2".into(), ..backup };
+    a2.sync(&mut server);
+    resolve_with_body(&mut a2.store, id, "shopping: milk, eggs", 2).unwrap();
+    a2.sync(&mut server);
+    assert!(clean(&a2, id), "the server takes the resolved text");
+    let mut a3 = Device::new(&alice);
+    a3.sync(&mut server);
+    assert_eq!(a3.body(id), "shopping: milk, eggs");
 }
 
 #[test]
@@ -909,7 +1049,8 @@ fn editor_helpers() {
     a1.sync(&mut server);
     assert!(!has_unsynced(&a1.store).unwrap());
 
-    edit_body(&mut a1.store, id, "- [ ] milk\n- [ ] eggs", 5, true).unwrap();
+    let list = "- [ ] milk\n- [ ] eggs";
+    edit_body(&mut a1.store, id, list, list, 5, true).unwrap();
     assert!(clean(&a1, id), "an unchanged body is not an edit");
     assert!(toggle_task(&mut a1.store, id, 2, 5).unwrap());
     assert_eq!(a1.body(id), "- [x] milk\n- [ ] eggs");
@@ -919,15 +1060,16 @@ fn editor_helpers() {
 
     let new = NewAttachment { mime: "image/png".into(), width: 1, height: 1, bytes: b"png", thumbnail: None };
     let attachment = add_attachment(&mut a1.store, id, new).unwrap();
-    let with_image = format!("{}\n![](attachment:{})", a1.body(id), attachment.id);
-    edit_body(&mut a1.store, id, &with_image, 6, true).unwrap();
+    let base = a1.body(id);
+    let with_image = format!("{base}\n![](attachment:{})", attachment.id);
+    edit_body(&mut a1.store, id, &base, &with_image, 6, true).unwrap();
     assert_eq!(memo_attachment(&a1.store, id, attachment.id, AttachmentKind::Original).unwrap().unwrap(), b"png");
     a1.sync(&mut server);
     a2.sync(&mut server);
 
     // Both sides edit the first line; a2 resolves with a body that keeps the image.
-    edit_body(&mut a1.store, id, &with_image.replace("milk", "oat milk"), 7, false).unwrap();
-    edit_body(&mut a2.store, id, &with_image.replace("milk", "soy milk"), 7, false).unwrap();
+    edit_body(&mut a1.store, id, &with_image, &with_image.replace("milk", "oat milk"), 7, false).unwrap();
+    edit_body(&mut a2.store, id, &with_image, &with_image.replace("milk", "soy milk"), 7, false).unwrap();
     a1.sync(&mut server);
     assert_eq!(a2.sync(&mut server), vec![SyncEvent::Conflict { memo_id: id }]);
     let resolved = with_image.replace("milk", "oat and soy milk");
@@ -938,8 +1080,8 @@ fn editor_helpers() {
     assert_eq!(a1.body(id), resolved);
 
     // Taking their side exactly leaves nothing to push.
-    edit_body(&mut a1.store, id, "mine", 9, true).unwrap();
-    edit_body(&mut a2.store, id, "theirs", 9, true).unwrap();
+    edit_body(&mut a1.store, id, &resolved, "mine", 9, true).unwrap();
+    edit_body(&mut a2.store, id, &resolved, "theirs", 9, true).unwrap();
     assert!(a2.memo(id).current().unwrap().attachments.is_empty(), "prune drops the image");
     a2.sync(&mut server);
     a1.sync(&mut server);
@@ -1065,6 +1207,31 @@ fn revoke_only_wraps_for_members_the_owner_shared_with() {
     a2.sync(&mut server);
     assert!(shares(&a).is_empty() && shares(&a2).is_empty());
     assert_eq!(a2.memo(id).key_version, 3);
+}
+
+#[test]
+fn a_conflict_follows_a_revocation() {
+    let mut server = Server::new();
+    let (alice, bob) = (user(&mut server, "alice"), user(&mut server, "bob"));
+    let (mut a1, mut a2) = (Device::new(&alice), Device::new(&alice));
+    let id = a1.create("plans");
+    a1.sync(&mut server);
+    share(&mut server, &mut a1, id, &bob, Permission::Read);
+    a1.sync(&mut server);
+    a2.sync(&mut server);
+    a2.edit(id, "plans: sea");
+    a2.sync(&mut server);
+    a1.sync(&mut server);
+    assert!(a1.save(id, "plans", "plans: hills"));
+
+    revoke(&mut server, &mut a1, id, &[bob.user_id]);
+    a1.sync(&mut server);
+    resolve_with_body(&mut a1.store, id, "plans: sea or hills", 6).unwrap();
+    a1.sync(&mut server);
+    assert!(clean(&a1, id), "the server takes the resolved text");
+    assert_eq!(server.memos[&id].key_version, 2, "bob knows the first key");
+    a2.sync(&mut server);
+    assert_eq!(a2.body(id), "plans: sea or hills");
 }
 
 #[test]

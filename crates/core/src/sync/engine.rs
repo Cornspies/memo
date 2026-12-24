@@ -340,13 +340,12 @@ impl SyncSession {
                 let Some(mut memo) = store.memo(id)? else { return Ok(()) };
                 let reason = match result.status {
                     OpStatus::Ok => {
-                        let old_base = memo.base.replace(snapshot.clone());
-                        memo.server_version = version;
-                        memo.key_version = key_version;
-                        memo.highest_seen_version = memo.highest_seen_version.max(version);
+                        let old_base = memo.base.clone();
                         if memo.local.as_ref() == Some(&snapshot) {
                             memo.local = None;
                         }
+                        memo.set_base(version, key_version, snapshot);
+                        memo.highest_seen_version = memo.highest_seen_version.max(version);
                         memo.in_flight = None;
                         memo.push_error = None;
                         memo.updated_at = self.now;
@@ -532,7 +531,7 @@ impl SyncSession {
                 memo.local = None;
             }
             self.again |= memo.local.is_some();
-            set_base(&mut memo, version, key_version, theirs);
+            memo.set_base(version, key_version, theirs);
             return store.put_memo(&memo);
         }
 
@@ -552,7 +551,7 @@ impl SyncSession {
                 self.report.push(SyncEvent::Conflict { memo_id: memo.id });
                 return store.put_memo(&memo);
             }
-            set_base(&mut memo, version, key_version, theirs);
+            memo.set_base(version, key_version, theirs);
             return store.put_memo(&memo);
         }
 
@@ -579,7 +578,7 @@ impl SyncSession {
                 }
             }
         }
-        set_base(&mut memo, version, key_version, theirs);
+        memo.set_base(version, key_version, theirs);
         store.put_memo(&memo)
     }
 
@@ -877,12 +876,6 @@ impl SyncSession {
         self.again = true;
         Ok(())
     }
-}
-
-fn set_base(memo: &mut MemoRecord, version: u64, key_version: u32, payload: MemoPayload) {
-    memo.base = Some(payload);
-    memo.server_version = version;
-    memo.key_version = key_version;
 }
 
 fn apply_state<S: Store>(store: &mut S, change: StateChange) -> Result<()> {

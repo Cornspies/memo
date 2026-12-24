@@ -389,8 +389,9 @@ impl Client {
         sync::create_memo(&mut self.store, &self.account, payload, now as i64).map(|id| id.to_string()).map_err(core)
     }
 
-    pub fn edit_memo(&mut self, memo_id: &str, body: &str, now: f64, prune: bool) -> JsResult<()> {
-        sync::edit_body(&mut self.store, id(memo_id)?, body, now as i64, prune).map_err(core)
+    /// `base` is the text the editor started from. Returns whether the memo is in conflict.
+    pub fn edit_memo(&mut self, memo_id: &str, base: &str, body: &str, now: f64, prune: bool) -> JsResult<bool> {
+        sync::edit_body(&mut self.store, id(memo_id)?, base, body, now as i64, prune).map_err(core)
     }
 
     pub fn toggle_task(&mut self, memo_id: &str, offset: usize, now: f64) -> JsResult<bool> {

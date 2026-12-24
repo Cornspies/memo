@@ -223,6 +223,42 @@ try {
   await alice.until(`document.querySelector(".markdown h1")?.innerText === ${JSON.stringify(await title(bob))}`, "both agree", 20000);
   check(true, `both show "${await title(alice)}"`);
 
+  section("edit while a change arrives");
+  for (const tab of [alice, bob]) {
+    await tab.button("Edit", ".toolbar");
+    await tab.until(`document.querySelector("textarea.editor")`, "editor");
+  }
+  /** Replaces `from` in the editor, with the cursor behind it. `sync` presses Sync before the text is saved. */
+  const type = (tab: Tab, from: string, to: string, sync = false) =>
+    tab.eval(`(() => {
+      const t = document.querySelector("textarea.editor");
+      const at = t.value.indexOf(${JSON.stringify(from)});
+      t.setRangeText(${JSON.stringify(to)}, at, at + ${from.length}, "end");
+      t.dispatchEvent(new Event("input", { bubbles: true }));
+      if (${sync}) [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Sync").click();
+    })()`);
+  await type(bob, "# Groceries", "Bob was here.\n\n# Groceries", true);
+  await synced(bob);
+  await type(alice, "eggs", "eggs and ham", true);
+  await alice.until(`document.querySelector("textarea.editor").value.startsWith("Bob was here.")`, "alice's editor shows bob's change", 20000);
+  check(await alice.eval(`(() => { const t = document.querySelector("textarea.editor"); return t.value.slice(0, t.selectionStart).endsWith("eggs and ham"); })()`), "her cursor is still behind what she typed");
+  await synced(alice);
+  await bob.button("Sync");
+  await bob.until(`document.querySelector("textarea.editor").value.includes("eggs and ham")`, "bob gets her text", 20000);
+  check(await bob.eval(`document.querySelector("textarea.editor").value.startsWith("Bob was here.")`), "his own change is still there");
+
+  await type(bob, "eggs and ham", "eggs and cheese", true);
+  await synced(bob);
+  await type(alice, "eggs and ham", "eggs and spam", true);
+  await alice.until(`document.querySelector(".conflict")`, "alice is asked about the same line", 20000);
+  check(await alice.eval(`["spam", "cheese"].every((word, n) => document.querySelectorAll(".conflict .version")[n].innerText.includes(word))`), "both versions of the line are kept");
+  await alice.click(".conflict section button.primary");
+  await alice.until(`!document.querySelector(".conflict")`, "conflict resolved");
+  await synced(alice);
+  await bob.button("Sync");
+  await bob.until(`document.querySelector("textarea.editor").value.includes("eggs and spam")`, "bob gets the kept version", 20000);
+  await bob.button("Done");
+
   section("recovery");
   const carol = await browser.newTab(await browser.userContext());
   const key = await register(carol, "carol");

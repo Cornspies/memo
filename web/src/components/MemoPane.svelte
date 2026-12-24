@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
+  import { follow } from "../lib/cursor";
   import { dateTime, when } from "../lib/format";
   import { app, backend, clearFilter, errorCode, errorText, filter, go, toast } from "../lib/state.svelte";
   import type { AttachmentView, MemoDetail, MemoSummary } from "../lib/types";
@@ -22,10 +23,12 @@
   let missing = $state(false);
   // svelte-ignore state_referenced_locally
   let editing = $state(startEditing);
-  /** The editor's text, and the body last saved (or loaded). */
+  /** The editor's text, and the text it started from: the body last saved (or loaded). */
   let text = $state("");
   let saved = "";
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The last load or save. They run one at a time: each needs the `saved` of the one before. */
+  let last: Promise<void> = Promise.resolve();
   let textarea = $state<HTMLTextAreaElement | null>(null);
   let contentEl = $state<HTMLDivElement | null>(null);
   let rendered = $state<Rendered | null>(null);
@@ -52,29 +55,37 @@
     if (editing) void finish(false);
   });
 
-  async function refresh() {
-    if (editing) await save();
-    let next: MemoDetail;
-    try {
-      next = await backend.memo(id);
-    } catch (e) {
-      if (errorCode(e) === "not_found") missing = true;
-      else toast("danger", errorText(e));
-      return;
-    }
-  // Sync may have merged a remote edit into the open draft.
-    if (!editing || next.body !== saved) adopt(next.body);
-    memo = next;
-    missing = false;
-    if (next.conflict || !next.writable) editing = false;
+  function inTurn(task: () => Promise<void>): Promise<void> {
+    const run = last.then(task);
+    last = run.catch(() => undefined);
+    return run;
+  }
+
+  function refresh() {
+    return inTurn(async () => {
+      await saveNow();
+      let next: MemoDetail;
+      try {
+        next = await backend.memo(id);
+      } catch (e) {
+        if (errorCode(e) === "not_found") missing = true;
+        else toast("danger", errorText(e));
+        return;
+      }
+      // Text typed while this loaded is merged by its own save.
+      if (text === saved && next.body !== saved) adopt(next.body);
+      memo = next;
+      missing = false;
+      if (next.conflict || !next.writable) editing = false;
+    });
   }
 
   function adopt(body: string) {
-    const cursor = textarea?.selectionStart ?? null;
+    const area = textarea;
+    const start = area && follow(text, body, area.selectionStart);
+    const end = area && follow(text, body, area.selectionEnd);
     text = saved = body;
-    if (cursor !== null && textarea) {
-      queueMicrotask(() => textarea?.setSelectionRange(cursor, cursor));
-    }
+    queueMicrotask(() => area?.setSelectionRange(start, end));
   }
 
   function changed() {
@@ -82,20 +93,24 @@
     saveTimer = setTimeout(() => void save(), SAVE_DELAY);
   }
 
-  async function save(prune = false) {
+  function save(prune = false) {
     clearTimeout(saveTimer);
+    return inTurn(() => saveNow(prune));
+  }
+
+  async function saveNow(prune = false) {
     if (text === saved && !prune) return;
     const body = text;
     try {
-      await backend.edit(id, body, prune);
+      const conflict = await backend.edit(id, saved, body, prune);
       saved = body;
-    } catch (e) {
-      if (errorCode(e) === "in_conflict") {
+      if (conflict) {
         editing = false;
         toast("warning", "This memo was edited elsewhere. Resolve the conflict first.");
-      } else {
-        toast("danger", errorText(e));
       }
+    } catch (e) {
+      toast("danger", errorText(e));
+      if (!editing) text = saved;
     }
   }
 
@@ -255,7 +270,9 @@
       : "Delete this memo? This cannot be undone.";
     if (!confirm(question)) return;
     await act(async () => {
+      await save();
       await backend.remove(id);
+      editing = false; // Nothing left to save.
       go("/");
     });
   }
@@ -264,6 +281,7 @@
     if (!confirm("Leave this shared memo?")) return;
     await act(async () => {
       await backend.leave(id);
+      editing = false;
       go("/");
     });
   }

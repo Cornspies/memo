@@ -203,6 +203,7 @@ dirty memo with `server_version = 0`.
 3. **Apply results:**
    - `ok`: set `server_version` to the returned version and `base` to the pushed snapshot. If `local`
      still equals that snapshot, clear it. Otherwise the user kept typing and the memo stays dirty.
+     If a `conflict` was set in the meantime, the pushed snapshot replaces its `theirs`.
      Attachments the write removed (in the old `base`, in neither the new `base` nor `local`) get an
      `attachment.delete`.
    - `conflict`: do nothing yet. The newer version is in `changes`, and step 4 handles it.
@@ -250,7 +251,24 @@ if the user kept editing. Without this, editing after a lost response would conf
    - **Overlapping edits:** set `conflict = {theirs, theirs_version}` and keep `local` unchanged. The
      UI shows both versions side by side. When the user resolves, the result becomes `local`, `base`
      and `server_version` become theirs, and the conflict is cleared. Newer versions that arrive while
-     the conflict is open replace `theirs`.
+     the conflict is open replace `theirs`, and so does an older one after a server restore: `theirs` is
+     always what the server has, or resolving would push onto a version that does not exist.
+
+### Saving an open editor
+
+An editor works on a copy of the body, and a sync can change the memo underneath it. Storing the copy as
+it is would undo that change on every device. So a save passes two texts: the typed one, and the one the
+editor started from, which is the body it last loaded or saved. If the memo's body is still the latter,
+the typed text replaces it. Otherwise the two are merged, with the text the editor started from as the base:
+
+- **Clean merge:** the result becomes `local`. The editor shows it once everything typed is saved, and
+  keeps the cursor at the text it was at.
+- **Overlapping edits:** the typed text becomes `local`, and `conflict` is set to `base` and
+  `server_version`, as if the text had been saved before the change arrived.
+
+If the memo already has a `conflict`, the typed text still goes to `local`: these are the last words before
+the editor closed. Saves of one editor run one after the other, because the next one starts from the text of
+the one before.
 
 ### Applying an access change
 
