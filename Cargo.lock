@@ -2114,7 +2114,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memo-android"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "jni-sys 0.4.1",
  "memo-native",
@@ -2122,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "memo-core"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "memo-desktop"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "dbus-secret-service-keyring-store",
  "keyring-core",
@@ -2162,14 +2162,14 @@ dependencies = [
 
 [[package]]
 name = "memo-ios"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "memo-native",
 ]
 
 [[package]]
 name = "memo-native"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "memo-core",
  "memo-sqlite",
@@ -2180,7 +2180,7 @@ dependencies = [
 
 [[package]]
 name = "memo-server"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "argon2",
  "axum",
@@ -2203,7 +2203,7 @@ dependencies = [
 
 [[package]]
 name = "memo-sqlite"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "memo-core",
  "rusqlite",
@@ -2214,7 +2214,7 @@ dependencies = [
 
 [[package]]
 name = "memo-wasm"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
