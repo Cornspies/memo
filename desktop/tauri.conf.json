@@ -1,6 +1,6 @@
 {
   "productName": "memo",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "identifier": "memo.desktop",
   "build": {
     "frontendDist": "../web/dist"
