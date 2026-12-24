@@ -41,7 +41,6 @@ internal class IosHost(
 ) : NativeHost {
     private val accounts = IosAccountStore()
     private val defaults = NSUserDefaults.standardUserDefaults
-    private val http = IosHttp(clientHeader)
     private var monitor: nw_path_monitor_t = null
 
     override val dbDir: String = run {
@@ -62,6 +61,7 @@ internal class IosHost(
 
     override val deviceKind: String = "ios"
     override val clientHeader: String = "ios/0.1.0"
+    private val http = IosHttp(clientHeader)
     override val ioDispatcher = Dispatchers.IO
 
     override var downscale: Boolean
@@ -87,7 +87,13 @@ internal class IosHost(
         NSLog("memo: %@: %@", message, error.toString())
     }
 
-    override fun readAccount(): StoredAccount? = accounts.read()
+    override fun readAccount(): StoredAccount? {
+        val account = accounts.read() ?: return null
+        if (NSFileManager.defaultManager.fileExistsAtPath("$dbDir/${account.userId}.db")) return account
+        // The Keychain outlives the app: this account is from before the app was deleted.
+        accounts.delete()
+        return null
+    }
 
     override fun writeAccount(account: StoredAccount) = accounts.write(account)
 

@@ -201,7 +201,7 @@ internal class IosPlatform : Platform {
             NSDateComponents().apply {
                 year = parts.year
                 month = parts.month
-                day = 1L
+                this.day = 1L
             }
         val start = cal.dateFromComponents(firstOfMonth) ?: nsDate(day)
         val shifted =

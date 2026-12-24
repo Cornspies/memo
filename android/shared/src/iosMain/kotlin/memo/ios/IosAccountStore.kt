@@ -8,6 +8,7 @@ import kotlinx.cinterop.value
 import memo.backend.Json
 import memo.backend.StoredAccount
 import memo.backend.jsonObj
+import memo.ui.BackendException
 import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFRelease
@@ -81,14 +82,14 @@ internal class IosAccountStore {
             ).stringify().encodeToByteArray().toNSData()
 
         val retained = mutableListOf<CFTypeRef>()
-        val item = CFDictionaryCreateMutable(null, 5, null, null) ?: return
+        val item = CFDictionaryCreateMutable(null, 5, null, null) ?: throw notSaved()
         try {
             CFDictionaryAddValue(item, kSecClass, kSecClassGenericPassword)
             CFDictionaryAddValue(item, kSecAttrService, retain(SERVICE, retained))
             CFDictionaryAddValue(item, kSecAttrAccount, retain(ACCOUNT, retained))
             CFDictionaryAddValue(item, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
             CFDictionaryAddValue(item, kSecValueData, retain(payload, retained))
-            SecItemAdd(item, null)
+            if (SecItemAdd(item, null) != errSecSuccess) throw notSaved()
         } finally {
             CFRelease(item)
             retained.forEach { CFRelease(it) }
@@ -108,6 +109,8 @@ internal class IosAccountStore {
             retained.forEach { CFRelease(it) }
         }
     }
+
+    private fun notSaved() = BackendException("keychain", "The account cannot be saved on this device.")
 
     private fun retain(value: Any, list: MutableList<CFTypeRef>): CFTypeRef? =
         CFBridgingRetain(value)?.also { list.add(it) }

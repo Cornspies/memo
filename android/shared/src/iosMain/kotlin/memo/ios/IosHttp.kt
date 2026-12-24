@@ -38,8 +38,8 @@ internal class IosHttp(private val clientHeader: String) {
     private val session: NSURLSession =
         NSURLSession.sessionWithConfiguration(
             NSURLSessionConfiguration.ephemeralSessionConfiguration().apply {
+                // Without data for this long. A whole upload may take longer.
                 timeoutIntervalForRequest = 60.0
-                timeoutIntervalForResource = 60.0
                 URLCache = null
             },
             delegate = delegate,

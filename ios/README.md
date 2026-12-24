@@ -3,7 +3,7 @@
 Offline-first iOS client sharing the Compose Multiplatform UI and `NativeBackend` (`android/shared`) with `memo-core` (`crates/ios` over `crates/native`) and SQLite (`crates/sqlite`).
 
 - **Kotlin-Rust bridge:** C-ABI static library (`crates/ios`, `memo_call` / `memo_free`) bound to Kotlin/Native via `cinterop` (`android/shared/src/nativeInterop/cinterop/memo.def`).
-- **Keys:** device token, account key, and private key are stored in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, excluded from iCloud Keychain). The SQLite database in `Application Support/memo/db` is excluded from iCloud backups.
+- **Keys:** device token, account key, and private key are stored in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, excluded from iCloud Keychain). The Keychain outlives the app: an account whose database is gone is removed at start. The SQLite database in `Application Support/memo/db` is excluded from iCloud backups.
 - **HTTP:** `NSURLSession` with redirects disabled and bearer token auth (`IosHttp.kt`). Local HTTP networking is allowed for self-hosted testing; public servers require HTTPS.
 - **Sync:** runs on startup, foreground, 2 s after edits, every 5 min in the foreground, on network recovery (`NWPathMonitor`), and in the background via `BGAppRefreshTask` (`memo.app.sync`).
 - **Images:** `memo-core` validates types and strips metadata; UIKit applies EXIF rotation, downscales to 2560 px (configurable, on by default), converts HEIC to JPEG, and generates JPEG thumbnails (`IosImages.kt`).
