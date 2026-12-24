@@ -139,6 +139,11 @@ registration, and a client that is given one reports an error instead of wrappin
 **Members verify every received key.** They open the HPKE with the **pinned** public key of
 `owner_id`. If it fails, the memo is not shown, and the user sees a warning naming the owner.
 
+**A key that was replaced is not used again**, since someone who was removed may know it. Clients
+refuse a newer version of a memo under an older key than the one they hold, and encrypt nothing with a
+key once they know a newer one. If a restored server went back to older keys, the owner rotates the key
+before anything new is encrypted for that memo (see [sync.md](sync.md#reset)).
+
 Operations (HTTP details in [api.md](api.md)):
 
 - **Create:** the client generates `memo_key[1]` and wraps it for itself.
@@ -147,16 +152,16 @@ Operations (HTTP details in [api.md](api.md)):
   client also records the recipient in the vault (`shares`, see *Vault payload*). This record, not the
   server's member list, says who the owner gave access to.
 - **Change permission:** no cryptography. The server enforces it (see threat-model limitation 2).
-- **Revoke:** the owner's client generates `memo_key[n+1]`, re-encrypts the current payload as a new
-  version under it, and wraps it for the remaining members. A remaining member must be listed by the
-  server **and** recorded in the owner's vault (`shares`), with a pinned key equal to the one the
-  server presents. If the server lists someone the vault does not know, the client refuses: the owner
-  removes that user in the same step (or, if another of their devices just shared the memo, syncs
-  first). So a server cannot get a memo key by adding itself to a member list. The revoked users are
-  removed from `shares`. The server applies all of this atomically. Old key versions stay with the remaining members so they
-  can read history. Attachment keys live inside the payload and are **not** rotated: a former member who
-  kept an old payload could decrypt attachments they could already see, but the server refuses to serve
-  them any blob.
+- **Revoke:** the owner's client generates `memo_key[n+1]` (`n` is the newest version it has seen),
+  re-encrypts the current payload as a new version under it, and wraps it for the remaining members. A
+  remaining member must be listed by the server **and** recorded in the owner's vault (`shares`), with
+  a pinned key equal to the one the server presents. If the server lists someone the vault does not
+  know, the client refuses: the owner removes that user in the same step (or, if another of their
+  devices just shared the memo, syncs first). So a server cannot get a memo key by adding itself to a
+  member list. The revoked users are removed from `shares`. The server applies all of this atomically.
+  Old key versions stay with the remaining members so they can read history. Attachment keys live
+  inside the payload and are **not** rotated: a former member who kept an old payload could decrypt
+  attachments they could already see, but the server refuses to serve them any blob.
 - **Leave:** a member removes their own access. No rotation happens, since they leave voluntarily,
   and the owner's `shares` record of them stays. The server stops sending them the memo. The owner
   can still rotate afterwards by removing them.
@@ -174,7 +179,9 @@ pairs never change, there is no legitimate reason for this to happen.
 
 Pins are kept per user id, but people choose each other by name. Usernames are unique and never
 change, so a **pinned username that appears under another user id** is handled the same way: the
-client does not pin it, does not share with it and does not accept keys from it. Members are shown
+client does not pin it, does not share with it and does not accept keys from it. So is a username that
+no server registers (see [api.md](api.md#authentication)), as it may be made to look like a pinned one.
+A lookup that returns another username than the one asked for counts as not found. Members are shown
 under the username they were pinned with.
 
 Fingerprint, for out-of-band verification:
@@ -268,18 +275,24 @@ Clients, before encrypting:
 2. **Strip metadata by default** (EXIF, XMP, IPTC, PNG text chunks). If EXIF orientation is not 1,
    the image is re-encoded with the rotation applied. Otherwise metadata is removed without
    re-encoding.
-3. **Downscale** (default on for Android): longest side at most 2560 px.
+3. **Downscale** (default on for Android and iOS): longest side at most 2560 px.
 4. **Thumbnail:** WebP (JPEG as fallback), longest side 512 px. GIFs use their first frame.
 
 When rendering, clients check the decrypted bytes against the `mime` in the payload. Anything that
 does not match, or is not on the allowlist, is offered as a download and never rendered inline. SVG
 and HTML are never rendered. The web client renders through `Blob` URLs with the explicit type.
 
-**Rendering bodies** (`memo_core::render`: HTML for the web and desktop clients, a block tree for
-Android's native UI): raw HTML in a body is shown as text; links are kept only for `http`, `https`
-and `mailto` and open with `rel="noopener noreferrer"`; images load only from `attachment:` URLs,
-and remote images become links, so opening a memo never contacts a third party. The page's CSP
-blocks inline scripts; Android never uses a web view for memos.
+**Rendering bodies** (`memo_core::render`: HTML for the web and desktop clients, a block tree for the
+native UI on Android and iOS): raw HTML in a body is shown as text; links are kept only for `http`,
+`https` and `mailto` and open with `rel="noopener noreferrer"`; images load only from `attachment:`
+URLs, and remote images become links, so opening a memo never contacts a third party. The page's CSP
+blocks inline scripts; Android and iOS never use a web view for memos.
+
+Whoever shares a memo can write anything into it, so rendering is bounded: quotes and lists nested
+deeper than 32 levels (10 in the block tree) keep only their text, code is highlighted up to a budget
+per memo, and a body that would take too long to parse is shown as plain text. The native UI lays out
+only what is on the screen, one top-level block or list item at a time. A block too large for that is
+shown as its source text, and long code is cut into blocks of 500 lines.
 
 ## Account flows
 
@@ -301,9 +314,9 @@ blocks inline scripts; Android never uses a web view for memos.
 4. The client decrypts the account key, then the private key, and checks the public key matches.
 
 **Unlock without a password (native):** after a login, the device token, `account_key` and private key
-are stored in the OS keystore (Android Keystore-wrapped storage; on Linux the Secret Service and on
-Windows the Credential Manager, via `keyring-core`). If no keystore is available, the client asks for
-the password at every start.
+are stored in the OS keystore (Android Keystore-wrapped storage; the Keychain on iOS; on Linux the
+Secret Service and on Windows the Credential Manager, via `keyring-core`). If no keystore is
+available, the client asks for the password at every start.
 On the desktop, *Lock* signs the device out and deletes the stored keys and token; the local database
 stays, and unlocking is a new login (online) that reopens it. Only signing out deletes it.
 

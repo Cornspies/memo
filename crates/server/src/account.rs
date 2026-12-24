@@ -14,7 +14,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
-    auth::{Session, parse_kind, verify_current_auth_key},
+    auth::{Session, check_unchanged, parse_kind, verify_current_auth_key},
     db::{self, Entity, RowExt, now_ms},
     error::{ApiError, ApiResult},
     state::App,
@@ -86,8 +86,13 @@ pub async fn delete_me(
     session: Session,
     Json(request): Json<DeleteAccountRequest>,
 ) -> ApiResult<StatusCode> {
-    verify_current_auth_key(&app, session.user_id, *request.auth_key.as_bytes()).await?;
-    app.db.write(move |tx| delete_user(tx, session.user_id)).await?;
+    let verified = verify_current_auth_key(&app, session.user_id, *request.auth_key.as_bytes()).await?;
+    app.db
+        .write(move |tx| {
+            check_unchanged(tx, session.user_id, "auth_hash", &verified)?;
+            delete_user(tx, session.user_id)
+        })
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

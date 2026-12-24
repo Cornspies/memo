@@ -122,7 +122,7 @@ fn user_id(tx: &rusqlite::Connection, username: &str) -> ApiResult<Uuid> {
         .ok_or_else(ApiError::not_found)
 }
 
-/// Disables or enables a user; disabling revokes active sessions while leaving shared memos intact.
+/// Disables or enables a user; disabling revokes active sessions and recoveries while leaving shared memos intact.
 pub fn user_set_disabled(db: &Db, username: &str, disabled: bool) -> ApiResult<()> {
     db.write_blocking(|tx| {
         let id = user_id(tx, username)?;
@@ -132,6 +132,7 @@ pub fn user_set_disabled(db: &Db, username: &str, disabled: bool) -> ApiResult<(
                 "UPDATE devices SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL",
                 params![now_ms(), id.as_bytes()],
             )?;
+            tx.execute("DELETE FROM recovery_tokens WHERE user_id = ?1", [id.as_bytes()])?;
         }
         Ok(())
     })
@@ -190,7 +191,9 @@ pub fn restore(source: &Path, data_dir: &Path) -> ApiResult<()> {
     // Pre-create with 0600 so the live db does not inherit the backup's permissions.
     create_private_file(&live)?;
     std::io::copy(&mut fs::File::open(&snapshot)?, &mut fs::OpenOptions::new().write(true).open(&live)?)?;
-    fs::copy(source.join("secret"), data_dir.join("secret"))?;
+    let secret = data_dir.join("secret");
+    create_private_file(&secret)?;
+    fs::write(&secret, fs::read(source.join("secret"))?)?;
     let blobs = data_dir.join("blobs");
     if blobs.exists() {
         fs::remove_dir_all(&blobs)?;

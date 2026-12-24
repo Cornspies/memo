@@ -97,19 +97,15 @@ fun AuthScreen(app: AppState) {
 
     fun submit() {
         error = null
-        if (mode != Mode.Login) {
-            app.backend.passwordProblem(password)?.let {
-                error = it
-                return
-            }
-            if (password != confirm) {
-                error = "The passwords do not match."
-                return
-            }
-        }
         busy = true
         scope.launch {
             try {
+                if (mode != Mode.Login) {
+                    error =
+                        app.backend.passwordProblem(password)
+                            ?: if (password != confirm) "The passwords do not match." else null
+                    if (error != null) return@launch
+                }
                 when (mode) {
                     Mode.Login -> app.backend.login(server, username, password)
                     Mode.Register -> app.backend.register(server, username, password, invite)

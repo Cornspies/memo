@@ -217,11 +217,12 @@ fun SettingsScreen(app: AppState, session: Session.Unlocked) {
                 Text("Sign out all other devices")
             }
             Button({
-                passwordError = app.backend.passwordProblem(next) ?: if (next != repeat) "The passwords do not match." else null
-                if (passwordError != null) return@Button
                 passwordBusy = true
                 app.scope.launch {
                     try {
+                        passwordError =
+                            app.backend.passwordProblem(next) ?: if (next != repeat) "The passwords do not match." else null
+                        if (passwordError != null) return@launch
                         app.backend.changePassword(current, next, revokeOthers)
                         current = ""
                         next = ""

@@ -125,12 +125,13 @@ pub async fn revoke(
             if request.base_version != version {
                 return Err(ApiError::conflict("stale base_version"));
             }
-            if request.new_key_version != key_version + 1 {
-                return Err(ApiError::bad_request("new_key_version must be the current key version + 1"));
+            // Clients may know versions this server lost in a restore (`docs/sync.md#reset`).
+            if request.new_key_version <= key_version {
+                return Err(ApiError::bad_request("new_key_version must be greater than the current one"));
             }
             let everyone = db::members_of(tx, memo_id)?;
             let removed: BTreeSet<Uuid> = request.user_ids.iter().copied().collect();
-            if removed.is_empty() || removed.contains(&owner) || !removed.iter().all(|u| everyone.contains(u)) {
+            if removed.contains(&owner) || !removed.iter().all(|u| everyone.contains(u)) {
                 return Err(ApiError::bad_request("user_ids must be members other than the owner"));
             }
             let remaining: BTreeSet<Uuid> = everyone.iter().copied().filter(|u| !removed.contains(u)).collect();

@@ -3,7 +3,7 @@
 
 export type Permission = "read" | "write";
 export type UndecodedReason = "missing_key" | "undecryptable" | "newer_format";
-export type PushError = "forbidden" | "invalid" | "quota_exceeded";
+export type PushError = "forbidden" | "invalid" | "quota_exceeded" | "older_key";
 export type Trust = "me" | "verified" | "pinned" | "not_pinned" | "changed";
 export type AttachmentKind = "original" | "thumbnail";
 
@@ -123,7 +123,7 @@ export interface Me {
 export interface Device {
   id: string;
   name: string;
-  kind: "web" | "desktop" | "android";
+  kind: "web" | "desktop" | "android" | "ios";
   created_at: number;
   last_seen_at: number;
   current: boolean;
@@ -151,6 +151,7 @@ export type SyncEvent =
   | { type: "delete_rejected"; memo_id: string }
   | { type: "push_rejected"; memo_id: string; reason: PushError }
   | { type: "rollback"; memo_id: string; version: number; highest_seen: number }
+  | { type: "older_key"; memo_id: string }
   | { type: "server_lost_data"; memo_id: string }
   | { type: "cannot_decrypt"; memo_id: string }
   | { type: "newer_format"; memo_id: string }

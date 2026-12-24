@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -173,6 +176,7 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
     var bodyTop by remember { mutableFloatStateOf(0f) }
     var pendingTapY by remember { mutableStateOf<Float?>(null) }
     var keepCursorAboveIme by remember { mutableStateOf(false) }
+    val images = remember(id) { mutableMapOf<String, ImageBitmap>() }
     val editorPaddingPx = with(LocalDensity.current) { 16.dp.toPx() }
 
     LaunchedEffect(version) { editor.refresh() }
@@ -292,63 +296,82 @@ fun MemoScreen(app: AppState, id: String, startEditing: Boolean) {
                             Modifier.fillMaxSize().verticalScroll(editScroll).padding(16.dp)
                                 .focusRequester(focus),
                     )
-                else ->
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Notices(app, memo)
-                        if (memo.conflictWith != null) {
-                            ConflictView(app, memo)
+                else -> {
+                    val toggle: ((Int) -> Unit)? =
+                        if (writable) {
+                            { offset -> app.run { app.backend.toggleTask(id, offset) } }
                         } else {
-                            val toggle: ((Int) -> Unit)? =
-                                if (writable) {
-                                    { offset -> app.run { app.backend.toggleTask(id, offset) } }
-                                } else {
-                                    null
+                            null
+                        }
+                    val onEdit: ((Int, Float) -> Unit)? =
+                        if (writable && memo.summary.undecoded == null) {
+                            { pos, rootY ->
+                                pendingTapY = if (rootY.isNaN()) null else (rootY - bodyTop).coerceAtLeast(0f)
+                                keepCursorAboveIme = !rootY.isNaN()
+                                editor.startEditing(pos)
+                            }
+                        } else {
+                            null
+                        }
+                    val ctx = RenderContext(app, id, memo.attachments, toggle, onEdit, images)
+                    val parts = rememberParts(app, if (memo.conflictWith == null) memo.body else "")
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Notices(app, memo)
+                                Spacer(Modifier) // for a gap below the last notice, if there is one
+                            }
+                        }
+                        if (memo.conflictWith != null) {
+                            item {
+                                Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    ConflictView(app, memo)
                                 }
-                            val onEdit: ((Int, Float) -> Unit)? =
-                                if (writable && memo.summary.undecoded == null) {
-                                    { pos, rootY ->
-                                        pendingTapY = if (rootY.isNaN()) null else (rootY - bodyTop).coerceAtLeast(0f)
-                                        keepCursorAboveIme = !rootY.isNaN()
-                                        editor.startEditing(pos)
-                                    }
-                                } else {
-                                    null
-                                }
+                            }
+                        } else {
                             if (memo.body.isBlank()) {
-                                Message(
-                                    "Empty memo.",
-                                    if (onEdit != null) Modifier.fillMaxWidth().clickable { onEdit(0, Float.NaN) } else Modifier,
-                                )
+                                item {
+                                    Message(
+                                        "Empty memo.",
+                                        if (onEdit != null) Modifier.fillMaxWidth().clickable { onEdit(0, Float.NaN) } else Modifier,
+                                    )
+                                }
                             }
-                            Markdown(RenderContext(app, id, memo.attachments, toggle, onEdit), memo.body, Modifier.fillMaxWidth())
+                            markdown(ctx, parts)
                             if (onEdit != null) {
-                                var spacerTop by remember { mutableFloatStateOf(0f) }
-                                Spacer(
-                                    Modifier.fillMaxWidth().height(48.dp)
-                                        .onGloballyPositioned { spacerTop = it.positionInRoot().y }
-                                        .pointerInput(memo.body, onEdit) {
-                                            detectTapGestures { pos -> onEdit(memo.body.length, spacerTop + pos.y) }
-                                        },
-                                )
+                                item {
+                                    var spacerTop by remember { mutableFloatStateOf(0f) }
+                                    Spacer(
+                                        Modifier.fillMaxWidth().height(60.dp)
+                                            .onGloballyPositioned { spacerTop = it.positionInRoot().y }
+                                            .pointerInput(memo.body, onEdit) {
+                                                detectTapGestures { pos -> onEdit(memo.body.length, spacerTop + pos.y) }
+                                            },
+                                    )
+                                }
                             }
                         }
-                        if (memo.linkedFrom.isNotEmpty()) {
-                            HorizontalDivider()
-                            Text("Linked from", style = MaterialTheme.typography.labelLarge)
-                            for (from in memo.linkedFrom) {
-                                Text(
-                                    from.title.ifEmpty { "Untitled" },
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.fillMaxWidth().clickable { app.go(Screen.Memo(from.id)) }.padding(vertical = 4.dp),
-                                )
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (memo.linkedFrom.isNotEmpty()) {
+                                    HorizontalDivider()
+                                    Text("Linked from", style = MaterialTheme.typography.labelLarge)
+                                    for (from in memo.linkedFrom) {
+                                        Text(
+                                            from.title.ifEmpty { "Untitled" },
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier =
+                                                Modifier.fillMaxWidth().clickable { app.go(Screen.Memo(from.id)) }
+                                                    .padding(vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                                HorizontalDivider()
+                                Footer(app, memo)
                             }
                         }
-                        HorizontalDivider()
-                        Footer(app, memo)
                     }
+                }
             }
         }
     }
@@ -420,7 +443,7 @@ private fun MemoMenu(app: AppState, memo: MemoDetail, open: Boolean, onDismiss: 
             onDismiss()
             onDialog("history")
         })
-        if (s.pushError == "forbidden" || s.undecoded == "newer_format") {
+        if (s.pushError == "forbidden" || s.pushError == "older_key" || s.undecoded == "newer_format") {
             DropdownMenuItem({ Text("Save as a private copy") }, {
                 onDismiss()
                 app.run { app.replace(Screen.Memo(app.backend.saveAsCopy(memo.id))) }
@@ -496,6 +519,10 @@ private fun Notices(app: AppState, memo: MemoDetail) {
         "forbidden" -> Notice("You no longer have edit access. Save your changes as a copy.")
         "invalid" -> Notice("Server rejected this change. Edit the memo to retry.")
         "quota_exceeded" -> Notice("Storage quota full. Changes are saved locally only.")
+        "older_key" -> {
+            val until = if (memo.own) "the next sync" else "its owner syncs"
+            Notice("Server lost this memo's newest key. Changes are saved locally until $until.")
+        }
     }
     if (!s.writable && s.pushError == null && s.undecoded == null && !memo.own) {
         Notice("Read-only.", warn = false)

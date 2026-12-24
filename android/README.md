@@ -6,7 +6,7 @@ Offline-first Android client using Compose Multiplatform for the UI and `memo-co
 - **Keys:** device token, account key, and private key are stored in a file encrypted with an Android Keystore key (`AccountFile.kt`). Signing out or revoking the device deletes local data.
 - **HTTP:** `HttpURLConnection` with bearer token auth (`Http.kt`).
 - **Sync:** runs on startup, foreground, 2 s after edits, every 5 min in the foreground, on network recovery, and hourly in the background via WorkManager.
-- **Rendering:** memo bodies render natively from `memo_core::render::to_blocks` rather than a WebView.
+- **Rendering:** memo bodies render natively from `memo_core::render::to_blocks` rather than a WebView. A lazy list lays out only what is on the screen, so long memos open as fast as short ones.
 - **Images:** `memo-core` validates types and strips metadata; Android applies EXIF rotation, downscales to 2560 px (configurable, on by default), converts HEIC to JPEG, and generates WebP thumbnails (`Images.kt`).
 
 ## Toolchain

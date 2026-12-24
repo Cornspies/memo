@@ -18,7 +18,7 @@ use memo_core::{
     api::{
         DeviceInfo, DeviceKind, KdfConfig, LoginRequest, LoginResponse, PasswordChangeRequest, PreloginRequest,
         PreloginResponse, RecoverCompleteRequest, RecoverRequest, RecoverResponse, RegisterRequest, Role,
-        SessionResponse,
+        SessionResponse, is_username,
     },
     b64_encode,
 };
@@ -69,6 +69,14 @@ fn verify_dummy(secret: &[u8]) {
 async fn hashing<R: Send + 'static>(app: &AppState, f: impl FnOnce() -> R + Send + 'static) -> ApiResult<R> {
     let _slot = app.hashing.acquire().await.map_err(ApiError::internal)?;
     tokio::task::spawn_blocking(f).await.map_err(ApiError::internal)
+}
+
+/// For the write after [`hashing`], which takes a while: fails if the hash in `column` was replaced
+/// or the user disabled in the meantime.
+pub fn check_unchanged(tx: &Transaction, user_id: Uuid, column: &str, hash: &str) -> ApiResult<()> {
+    let sql = format!("SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND {column} = ?2 AND disabled = 0)");
+    let unchanged: bool = tx.query_row(&sql, params![user_id.as_bytes(), hash], |r| r.get(0))?;
+    if unchanged { Ok(()) } else { Err(ApiError::invalid_credentials()) }
 }
 
 fn invite_invalid() -> ApiError {
@@ -166,6 +174,7 @@ pub fn kind_str(kind: DeviceKind) -> &'static str {
         DeviceKind::Web => "web",
         DeviceKind::Desktop => "desktop",
         DeviceKind::Android => "android",
+        DeviceKind::Ios => "ios",
     }
 }
 
@@ -174,6 +183,7 @@ pub fn parse_kind(text: &str) -> Option<DeviceKind> {
         "web" => DeviceKind::Web,
         "desktop" => DeviceKind::Desktop,
         "android" => DeviceKind::Android,
+        "ios" => DeviceKind::Ios,
         _ => return None,
     })
 }
@@ -216,8 +226,7 @@ impl NewDevice {
 
 pub fn normalize_username(username: &str) -> ApiResult<String> {
     let username = username.trim().to_lowercase();
-    let valid_chars = username.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c));
-    if !(3..=32).contains(&username.len()) || !valid_chars {
+    if !is_username(&username) {
         return Err(ApiError::bad_request("username must be 3-32 characters of a-z 0-9 _ . -"));
     }
     Ok(username)
@@ -409,6 +418,7 @@ pub async fn login(
         app.limiter.login_failed(&attempt);
         return Err(ApiError::invalid_credentials());
     };
+    let verified = auth_hash.clone();
     if !hashing(&app, move || verify_credential(&auth_key, &auth_hash)).await? {
         app.limiter.login_failed(&attempt);
         return Err(ApiError::invalid_credentials());
@@ -418,6 +428,7 @@ pub async fn login(
     let device = app
         .db
         .write(move |tx| {
+            check_unchanged(tx, user_id, "auth_hash", &verified)?;
             if let Some(token_hash) = previous {
                 tx.execute(
                     "UPDATE devices SET revoked_at = ?1 WHERE token_hash = ?2 AND user_id = ?3 AND revoked_at IS NULL",
@@ -453,17 +464,19 @@ fn current_auth_hash(conn: &Connection, user_id: Uuid) -> ApiResult<String> {
     Ok(conn.query_row("SELECT auth_hash FROM users WHERE id = ?1", [user_id.as_bytes()], |r| r.get(0))?)
 }
 
-/// Separate backoff bucket from login so a stolen session cannot lock out password sign-in.
-pub async fn verify_current_auth_key(app: &App, user_id: Uuid, auth_key: [u8; 32]) -> ApiResult<()> {
+/// Returns the hash that matched, for [`check_unchanged`]. Separate backoff bucket from login so a
+/// stolen session cannot lock out password sign-in.
+pub async fn verify_current_auth_key(app: &App, user_id: Uuid, auth_key: [u8; 32]) -> ApiResult<String> {
     let attempt = format!("account {user_id}");
     app.limiter.check_login(&attempt)?;
     let hash = app.db.read(move |conn| current_auth_hash(conn, user_id)).await?;
+    let verified = hash.clone();
     if !hashing(app, move || verify_credential(&auth_key, &hash)).await? {
         app.limiter.login_failed(&attempt);
         return Err(ApiError::invalid_credentials());
     }
     app.limiter.login_succeeded(&attempt);
-    Ok(())
+    Ok(verified)
 }
 
 pub async fn change_password(
@@ -471,13 +484,14 @@ pub async fn change_password(
     session: Session,
     Json(request): Json<PasswordChangeRequest>,
 ) -> ApiResult<StatusCode> {
-    verify_current_auth_key(&app, session.user_id, *request.auth_key.as_bytes()).await?;
+    let verified = verify_current_auth_key(&app, session.user_id, *request.auth_key.as_bytes()).await?;
     check_kdf(&request.new.kdf)?;
     check_wrapped_key(&request.new.enc_account_key, "enc_account_key")?;
     let new_key = *request.new.auth_key.as_bytes();
     let auth_hash = hashing(&app, move || hash_credential(&new_key)).await?;
     app.db
         .write(move |tx| {
+            check_unchanged(tx, session.user_id, "auth_hash", &verified)?;
             let kdf = request.new.kdf;
             tx.execute(
                 "UPDATE users SET auth_hash = ?1, kdf_salt = ?2, kdf_m = ?3, kdf_t = ?4, kdf_p = ?5, enc_account_key = ?6
@@ -537,6 +551,7 @@ pub async fn recover(
         hashing(&app, move || verify_dummy(&key)).await?;
         return Err(ApiError::invalid_credentials());
     };
+    let verified = recovery_hash.clone();
     if !hashing(&app, move || verify_credential(&key, &recovery_hash)).await? {
         return Err(ApiError::invalid_credentials());
     }
@@ -544,6 +559,7 @@ pub async fn recover(
     let token_hash = sha256(token.as_bytes());
     app.db
         .write(move |tx| {
+            check_unchanged(tx, user_id, "recovery_hash", &verified)?;
             tx.execute(
                 "INSERT INTO recovery_tokens (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
                 params![token_hash, user_id.as_bytes(), now_ms() + RECOVERY_TOKEN_MS],
@@ -574,7 +590,8 @@ pub async fn recover_complete(
             let token_hash = sha256(request.recovery_token.as_bytes());
             let user_id = tx
                 .query_row(
-                    "SELECT user_id FROM recovery_tokens WHERE token_hash = ?1 AND expires_at > ?2",
+                    "SELECT t.user_id FROM recovery_tokens t JOIN users u ON u.id = t.user_id
+                     WHERE t.token_hash = ?1 AND t.expires_at > ?2 AND u.disabled = 0",
                     params![token_hash, now_ms()],
                     |r| r.uuid(0),
                 )

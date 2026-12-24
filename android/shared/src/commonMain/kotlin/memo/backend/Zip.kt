@@ -4,63 +4,48 @@ package memo.backend
 class ZipEntryData(val name: String, val bytes: ByteArray)
 
 fun writeZip(entries: List<ZipEntryData>): ByteArray {
-    val locals = ArrayList<ByteArray>(entries.size)
-    val centrals = ArrayList<ByteArray>(entries.size)
-    var offset = 0
-    for (entry in entries) {
-        val nameBytes = entry.name.encodeToByteArray()
+    val names = entries.map { it.name.encodeToByteArray() }
+    val centralStart = entries.indices.sumOf { 30 + names[it].size + entries[it].bytes.size }
+    val end = centralStart + names.sumOf { 46 + it.size }
+    // Written in place: with the entries, that is already twice the size of the export.
+    val out = ByteArray(end + 22)
+    var local = 0
+    var central = centralStart
+    for ((entry, name) in entries.zip(names)) {
         val data = entry.bytes
         val crc = crc32(data)
 
-        val local = ByteArray(30 + nameBytes.size + data.size)
-        putU32(local, 0, 0x04034b50)
-        putU16(local, 4, 20) // version needed
-        putU16(local, 6, 0x0800) // UTF-8 filename
-        putU16(local, 8, 0) // method: store
-        putU32(local, 14, crc)
-        putU32(local, 18, data.size)
-        putU32(local, 22, data.size)
-        putU16(local, 26, nameBytes.size)
-        nameBytes.copyInto(local, 30)
-        data.copyInto(local, 30 + nameBytes.size)
-        locals.add(local)
+        putU32(out, central, 0x02014b50)
+        putU16(out, central + 4, 20)
+        putU16(out, central + 6, 20)
+        putU16(out, central + 8, 0x0800)
+        putU16(out, central + 10, 0)
+        putU32(out, central + 16, crc)
+        putU32(out, central + 20, data.size)
+        putU32(out, central + 24, data.size)
+        putU16(out, central + 28, name.size)
+        putU32(out, central + 42, local)
+        name.copyInto(out, central + 46)
+        central += 46 + name.size
 
-        val central = ByteArray(46 + nameBytes.size)
-        putU32(central, 0, 0x02014b50)
-        putU16(central, 4, 20)
-        putU16(central, 6, 20)
-        putU16(central, 8, 0x0800)
-        putU16(central, 10, 0)
-        putU32(central, 16, crc)
-        putU32(central, 20, data.size)
-        putU32(central, 24, data.size)
-        putU16(central, 28, nameBytes.size)
-        putU32(central, 42, offset)
-        nameBytes.copyInto(central, 46)
-        centrals.add(central)
-
-        offset += local.size
+        putU32(out, local, 0x04034b50)
+        putU16(out, local + 4, 20) // version needed
+        putU16(out, local + 6, 0x0800) // UTF-8 filename
+        putU16(out, local + 8, 0) // method: store
+        putU32(out, local + 14, crc)
+        putU32(out, local + 18, data.size)
+        putU32(out, local + 22, data.size)
+        putU16(out, local + 26, name.size)
+        name.copyInto(out, local + 30)
+        data.copyInto(out, local + 30 + name.size)
+        local += 30 + name.size + data.size
     }
 
-    val centralSize = centrals.sumOf { it.size }
-    val eocd = ByteArray(22)
-    putU32(eocd, 0, 0x06054b50)
-    putU16(eocd, 8, entries.size)
-    putU16(eocd, 10, entries.size)
-    putU32(eocd, 12, centralSize)
-    putU32(eocd, 16, offset)
-
-    val out = ByteArray(offset + centralSize + eocd.size)
-    var pos = 0
-    for (chunk in locals) {
-        chunk.copyInto(out, pos)
-        pos += chunk.size
-    }
-    for (chunk in centrals) {
-        chunk.copyInto(out, pos)
-        pos += chunk.size
-    }
-    eocd.copyInto(out, pos)
+    putU32(out, end, 0x06054b50)
+    putU16(out, end + 8, entries.size)
+    putU16(out, end + 10, entries.size)
+    putU32(out, end + 12, end - centralStart)
+    putU32(out, end + 16, centralStart)
     return out
 }
 

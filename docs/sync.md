@@ -15,7 +15,7 @@ The sync engine (dirty tracking, push construction, response application, mergin
 | Client | Store backend |
 |---|---|
 | Tauri desktop | SQLite on disk, `crates/sqlite` (offline-capable) |
-| Android | The same SQLite store, inside the native library (offline-capable) |
+| Android, iOS | The same SQLite store, inside the native library (offline-capable) |
 | Web | In-memory (online-only). Unsent edits are lost if the tab closes; the UI warns before leaving |
 
 ## Server: change log
@@ -185,6 +185,7 @@ Per memo:
 | `in_flight` | The payloads of `memo.put`s sent for the next version whose result never arrived |
 | `undecoded` | A newer server version that cannot be used yet: no key, decryption failed, or newer format |
 | `push_error` | `forbidden`, `invalid` or `quota_exceeded` from the last push (see below) |
+| `lost_key` | The newest memo key and its version, if a restored server went back to older ones (see [Reset](#reset)) |
 
 There are also dirty flags for `state` per memo and for the `vault`, plus per attachment
 `pending_upload` (original/thumbnail) and `pending_delete`. A new memo created offline is simply a
@@ -196,7 +197,8 @@ dirty memo with `server_version = 0`.
    dirty memo becomes one `memo.put`, built from `local`, with `base_version = server_version` and
    encrypted for version `server_version + 1`. The client records the snapshot in `in_flight` (persisted
    before sending). Memos with a `conflict`, an `undecoded` version or a `push_error` are not pushed;
-   `quota_exceeded` is retried once per sync trigger.
+   `quota_exceeded` is retried once per sync trigger. A memo also waits while the device knows a newer
+   key than that of `key_version`: someone who was removed may know the old one.
 2. **Send `POST /sync`**, then keep calling while `more` is true.
 3. **Apply results:**
    - `ok`: set `server_version` to the returned version and `base` to the pushed snapshot. If `local`
@@ -209,8 +211,9 @@ dirty memo with `server_version = 0`.
      to save the edit as a private copy. Cleared if write permission comes back.
    - `invalid`: log it, keep the data, and surface "could not sync this memo". Cleared by the next edit.
 4. **Apply changes** in `seq` order (memo handling is below).
-5. **Upload pending attachment blobs** for memos that now exist on the server. Uploads are idempotent
-   `PUT`s, retried with backoff.
+5. **Replace lost keys** of the user's own memos (see [Reset](#reset)) and sync again if there were any.
+   Then **upload pending attachment blobs** for memos that now exist on the server. Uploads are
+   idempotent `PUT`s, retried with backoff.
 6. If step 4 made memos dirty again (merges, new contact pins) or the push was cut at 500 ops, run
    another round. At most 8 rounds per trigger.
 7. Store the new `cursor`, in the same local transaction as the applied changes (one transaction per
@@ -228,7 +231,9 @@ if the user kept editing. Without this, editing after a lost response would conf
 
 ### Applying a memo change
 
-1. If `version < highest_seen_version`, ignore it and record a rollback warning (except during a reset).
+1. If `version < highest_seen_version`, or the version is newer but its `key_version` is lower than the
+   one held, ignore it and record a rollback warning (except during a reset). Key versions only go up:
+   someone who was removed may have written a version under an older key.
    If the version is not newer than the one held, skip it (the client's own writes come back like this).
 2. Decrypt the payload with the verified `memo_key[key_version]` (see *Applying an access change*). If
    the key is not there yet, keep the ciphertext in `undecoded` and retry when the access change
@@ -252,10 +257,13 @@ if the user kept editing. Without this, editing after a lost response would conf
 1. `revoked: true`: handle as *Access revoked* below.
 2. For every entry in `members` (other than the user), compare `public_key` with the pin in the vault.
    No pin: pin it now (trust on first use; the vault becomes dirty). A different pin: keep using the
-   pinned key and raise the key-change alarm. A username that is already pinned under another user id
-   is not pinned and raises the same alarm. For the user's own entry, the key must equal their own.
+   pinned key and raise the key-change alarm. A username that is already pinned under another user id,
+   or that no server registers ([api.md](api.md#authentication)), is not pinned and raises the same
+   alarm. For the user's own entry, the key must equal their own.
 3. Open each `wrapped_key` not already held with HPKE auth mode, using the **pinned** key of
-   `owner_id`. A key that fails is not stored, and the user sees a warning naming the owner.
+   `owner_id`. A key that fails is not stored, and the user sees a warning naming the owner. During a
+   reset, and for a memo this device has not had on the server yet, open all of them: the server may
+   have other keys under the same versions. If one fails then, keep the key held for that version.
 4. Store the permission, members and keys, then retry the memo if it was waiting for a key.
 
 The owner of a memo is the `owner_id` of its `access` entity: the wrapped keys only open for that
@@ -300,7 +308,15 @@ When the response has `reset: true`, the client runs a full resync:
    client shows a notice: "the server returned older data than this device had". If the server has the
    **same** version with different content (another device rewrote it after the restore), the memo
    goes into `conflict`.
-3. Local entities that are not in the full set:
+3. **The server lost a memo key.** The newest key a device holds is under none of the versions the server
+   returned, and there is no newer one: the owner rotated it after the backup. Whoever they removed may
+   be a member again and knows the older keys. The device keeps the key as `lost_key` and encrypts
+   nothing new for this memo until a key with a higher version arrives.
+   - The owner's device rotates the key with `POST /memos/{id}/revoke`: `new_key_version` is above the
+     lost one, and members who are not in the vault's `shares` are removed. If the request fails, the
+     next sync tries again.
+   - The devices of other members tell the user that the owner has to sync first.
+4. Local entities that are not in the full set:
    - Memos never pushed (`server_version = 0`) and attachments not uploaded yet stay.
    - If the reset came with a **new epoch** (`memo-server restore`), the server lost them. The user's
      own memos are created again with the same id, as a `memo.put` with `base_version = 0`, and their
@@ -324,11 +340,11 @@ When the response has `reset: true`, the client runs a full resync:
 
 ## When sync runs
 
-| Trigger | Desktop (Tauri) | Android | Web |
+| Trigger | Desktop (Tauri) | Android, iOS | Web |
 |---|---|---|---|
 | App start / login | ✓ | ✓ | ✓ |
 | Window focus / app foreground | ✓ | ✓ | ✓ |
-| Network regained | `online` event + retry with backoff | WorkManager job, `NetworkType.CONNECTED` | `online` event |
+| Network regained | `online` event + retry with backoff | WorkManager job, `NetworkType.CONNECTED`; `NWPathMonitor` | `online` event |
 | 2 s after the last local edit | ✓ | ✓ | ✓ |
 | Periodic while in foreground | every 5 min | every 5 min | every 5 min |
-| Background | — | WorkManager periodic, 1 h | — |
+| Background | — | WorkManager periodic, 1 h; `BGAppRefreshTask` | — |

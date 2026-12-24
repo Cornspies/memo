@@ -131,13 +131,14 @@ pub enum Request {
         user_id: Uuid,
     },
 
+    /// Replies with the first `POST /sync` body as data.
     SyncStart {
         now: i64,
     },
-    SyncHandle {
-        response: SyncResponse,
-    },
+    /// Takes the server's response as data. Replies with the next body, if there is one.
+    SyncHandle,
     SyncFinish,
+    PendingRotations,
     PendingUploads,
     Blob {
         attachment_id: Uuid,
@@ -233,6 +234,7 @@ pub enum Request {
     },
 
     ContactTrust {
+        username: String,
         user: UserInfo,
     },
     PrepareShare {
@@ -477,19 +479,20 @@ fn client_call(c: &mut Client, request: Request, data: Option<&[u8]>) -> Result<
     let (store, account) = (&mut c.store, &c.account);
     match request {
         SyncStart { now } => {
-            let session = SyncSession::start(store, account, now)?;
-            let request = serde_json::to_value(session.request()).expect("serializable");
-            c.session = Some(session);
-            reply(request)
+            let session = c.session.insert(SyncSession::start(store, account, now)?);
+            bytes(Some(serde_json::to_vec(session.request()).expect("serializable")))
         }
-        SyncHandle { response } => {
+        SyncHandle => {
             let session = c.session.as_mut().ok_or_else(|| Fail::new("no_session", "no sync in progress"))?;
+            let response: SyncResponse = serde_json::from_slice(data.unwrap_or_default())
+                .map_err(|_| Fail::new("bad_server", "Unexpected server response."))?;
             match session.handle(store, account, response)? {
-                Step::Send => reply(session.request()),
-                Step::Done => reply(()),
+                Step::Send => bytes(Some(serde_json::to_vec(session.request()).expect("serializable"))),
+                Step::Done => bytes(None),
             }
         }
         SyncFinish => reply(c.session.take().map(|s| s.into_report().events).unwrap_or_default()),
+        PendingRotations => reply(sync::pending_rotations(store, account)?),
         PendingUploads => {
             let uploads: Vec<Value> = sync::pending_uploads(store)?
                 .into_iter()
@@ -548,8 +551,8 @@ fn client_call(c: &mut Client, request: Request, data: Option<&[u8]>) -> Result<
         OpenRevision { memo_id, revision } => reply(sync::open_revision(store, memo_id, &revision)?.body),
         RestoreRevision { memo_id, revision, now } => reply(sync::restore_revision(store, memo_id, &revision, now)?),
 
-        ContactTrust { user } => {
-            let (trust, fingerprint) = sync::contact_trust(store, account.user_id, &user)?;
+        ContactTrust { username, user } => {
+            let (trust, fingerprint) = sync::contact_trust(store, account.user_id, &username, &user)?;
             reply(json!({ "trust": trust, "fingerprint": fingerprint }))
         }
         PrepareShare { memo_id, user, permission, now } => {

@@ -4,17 +4,18 @@ use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 
 use uuid::Uuid;
 
-use super::store::{AccessRecord, AttachmentRecord, MemoRecord, StateRecord, Store, SyncMeta, VaultRecord};
+use super::store::{AccessRecord, AttachmentRecord, Changes, MemoRecord, StateRecord, Store, SyncMeta, VaultRecord};
 use crate::{Result, envelope::AttachmentKind};
 
+/// Records are shared, so the snapshot a transaction takes copies pointers and no content.
 #[derive(Clone, Debug, Default)]
 struct Data {
     meta: SyncMeta,
-    memos: BTreeMap<Uuid, MemoRecord>,
-    access: BTreeMap<Uuid, AccessRecord>,
-    states: BTreeMap<Uuid, StateRecord>,
-    attachments: BTreeMap<Uuid, AttachmentRecord>,
-    vault: Option<VaultRecord>,
+    memos: BTreeMap<Uuid, Arc<MemoRecord>>,
+    access: BTreeMap<Uuid, Arc<AccessRecord>>,
+    states: BTreeMap<Uuid, Arc<StateRecord>>,
+    attachments: BTreeMap<Uuid, Arc<AttachmentRecord>>,
+    vault: Option<Arc<VaultRecord>>,
     blobs: BTreeMap<(Uuid, AttachmentKind), Blob>,
 }
 
@@ -28,7 +29,7 @@ struct Blob {
 pub struct MemoryStore {
     data: Data,
     snapshot: Option<Box<Data>>,
-    generation: u64,
+    changes: Changes,
     clock: Cell<u64>,
 }
 
@@ -82,12 +83,12 @@ impl Store for MemoryStore {
     fn rollback(&mut self) {
         if let Some(snapshot) = self.snapshot.take() {
             self.data = *snapshot;
-            self.generation += 1;
+            self.changes.touch_all();
         }
     }
 
-    fn generation(&self) -> u64 {
-        self.generation
+    fn changes(&self) -> &Changes {
+        &self.changes
     }
 
     fn meta(&self) -> Result<SyncMeta> {
@@ -100,7 +101,7 @@ impl Store for MemoryStore {
     }
 
     fn memo(&self, id: Uuid) -> Result<Option<MemoRecord>> {
-        Ok(self.data.memos.get(&id).cloned())
+        Ok(self.data.memos.get(&id).map(|r| (**r).clone()))
     }
 
     fn memo_ids(&self) -> Result<Vec<Uuid>> {
@@ -108,35 +109,35 @@ impl Store for MemoryStore {
     }
 
     fn put_memo(&mut self, memo: &MemoRecord) -> Result<()> {
-        self.data.memos.insert(memo.id, memo.clone());
-        self.generation += 1;
+        self.data.memos.insert(memo.id, Arc::new(memo.clone()));
+        self.changes.touch(memo.id);
         Ok(())
     }
 
     fn delete_memo(&mut self, id: Uuid) -> Result<()> {
         self.data.memos.remove(&id);
-        self.generation += 1;
+        self.changes.touch(id);
         Ok(())
     }
 
     fn access(&self, memo_id: Uuid) -> Result<Option<AccessRecord>> {
-        Ok(self.data.access.get(&memo_id).cloned())
+        Ok(self.data.access.get(&memo_id).map(|r| (**r).clone()))
     }
 
     fn put_access(&mut self, access: &AccessRecord) -> Result<()> {
-        self.data.access.insert(access.memo_id, access.clone());
-        self.generation += 1;
+        self.data.access.insert(access.memo_id, Arc::new(access.clone()));
+        self.changes.touch(access.memo_id);
         Ok(())
     }
 
     fn delete_access(&mut self, memo_id: Uuid) -> Result<()> {
         self.data.access.remove(&memo_id);
-        self.generation += 1;
+        self.changes.touch(memo_id);
         Ok(())
     }
 
     fn state(&self, memo_id: Uuid) -> Result<Option<StateRecord>> {
-        Ok(self.data.states.get(&memo_id).cloned())
+        Ok(self.data.states.get(&memo_id).map(|r| (**r).clone()))
     }
 
     fn state_ids(&self) -> Result<Vec<Uuid>> {
@@ -144,19 +145,19 @@ impl Store for MemoryStore {
     }
 
     fn put_state(&mut self, state: &StateRecord) -> Result<()> {
-        self.data.states.insert(state.memo_id, state.clone());
-        self.generation += 1;
+        self.data.states.insert(state.memo_id, Arc::new(state.clone()));
+        self.changes.touch(state.memo_id);
         Ok(())
     }
 
     fn delete_state(&mut self, memo_id: Uuid) -> Result<()> {
         self.data.states.remove(&memo_id);
-        self.generation += 1;
+        self.changes.touch(memo_id);
         Ok(())
     }
 
     fn attachment(&self, id: Uuid) -> Result<Option<AttachmentRecord>> {
-        Ok(self.data.attachments.get(&id).cloned())
+        Ok(self.data.attachments.get(&id).map(|r| (**r).clone()))
     }
 
     fn attachment_ids(&self) -> Result<Vec<Uuid>> {
@@ -164,7 +165,7 @@ impl Store for MemoryStore {
     }
 
     fn put_attachment(&mut self, attachment: &AttachmentRecord) -> Result<()> {
-        self.data.attachments.insert(attachment.id, attachment.clone());
+        self.data.attachments.insert(attachment.id, Arc::new(attachment.clone()));
         Ok(())
     }
 
@@ -175,11 +176,11 @@ impl Store for MemoryStore {
     }
 
     fn vault(&self) -> Result<Option<VaultRecord>> {
-        Ok(self.data.vault.clone())
+        Ok(self.data.vault.as_deref().cloned())
     }
 
     fn put_vault(&mut self, vault: &VaultRecord) -> Result<()> {
-        self.data.vault = Some(vault.clone());
+        self.data.vault = Some(Arc::new(vault.clone()));
         Ok(())
     }
 
@@ -190,9 +191,21 @@ impl Store for MemoryStore {
         }))
     }
 
+    fn has_blob(&self, id: Uuid, kind: AttachmentKind) -> Result<bool> {
+        Ok(self.data.blobs.contains_key(&(id, kind)))
+    }
+
     fn put_blob(&mut self, id: Uuid, kind: AttachmentKind, envelope: &[u8]) -> Result<()> {
         let blob = Blob { envelope: envelope.into(), used: Cell::new(self.tick()) };
         self.data.blobs.insert((id, kind), blob);
         Ok(())
+    }
+
+    fn dirty_memo_ids(&self) -> Result<Vec<Uuid>> {
+        Ok(self.data.memos.values().filter(|m| m.is_dirty()).map(|m| m.id).collect())
+    }
+
+    fn undecoded_memo_ids(&self) -> Result<Vec<Uuid>> {
+        Ok(self.data.memos.values().filter(|m| m.undecoded.is_some()).map(|m| m.id).collect())
     }
 }

@@ -1,14 +1,13 @@
 //! SQLite [`Store`] implementation for native clients (one database file per account).
 
 use std::{
-    cell::Cell,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use memo_core::{
     AttachmentKind, Error, Result,
-    sync::{AccessRecord, AttachmentRecord, MemoRecord, StateRecord, Store, SyncMeta, VaultRecord},
+    sync::{AccessRecord, AttachmentRecord, Changes, MemoRecord, StateRecord, Store, SyncMeta, VaultRecord},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -50,7 +49,7 @@ const SCHEMA_VERSION: i64 = 1;
 
 pub struct SqliteStore {
     conn: Connection,
-    generation: Cell<u64>,
+    changes: Changes,
 }
 
 impl SqliteStore {
@@ -74,7 +73,7 @@ impl SqliteStore {
             SCHEMA_VERSION => {}
             _ => return Err(Error::Store(format!("database schema {version} is newer than this app"))),
         }
-        Ok(Self { conn, generation: Cell::new(0) })
+        Ok(Self { conn, changes: Changes::default() })
     }
 
     /// Evicts cached blobs (LRU first) down to `budget` bytes, skipping blobs with pending uploads.
@@ -126,8 +125,8 @@ impl SqliteStore {
         Ok(())
     }
 
-    fn change(&self, sql: &str, params: impl rusqlite::Params) -> Result<()> {
-        self.generation.set(self.generation.get() + 1);
+    fn change(&mut self, memo_id: Uuid, sql: &str, params: impl rusqlite::Params) -> Result<()> {
+        self.changes.touch(memo_id);
         self.exec(sql, params)
     }
 }
@@ -143,11 +142,11 @@ impl Store for SqliteStore {
 
     fn rollback(&mut self) {
         let _ = self.conn.execute_batch("ROLLBACK");
-        self.generation.set(self.generation.get() + 1);
+        self.changes.touch_all();
     }
 
-    fn generation(&self) -> u64 {
-        self.generation.get()
+    fn changes(&self) -> &Changes {
+        &self.changes
     }
 
     fn meta(&self) -> Result<SyncMeta> {
@@ -168,13 +167,14 @@ impl Store for SqliteStore {
 
     fn put_memo(&mut self, memo: &MemoRecord) -> Result<()> {
         self.change(
+            memo.id,
             "INSERT OR REPLACE INTO memos (id, dirty, undecoded, data) VALUES (?1, ?2, ?3, ?4)",
             params![&memo.id.as_bytes()[..], memo.is_dirty(), memo.undecoded.is_some(), json(memo)],
         )
     }
 
     fn delete_memo(&mut self, id: Uuid) -> Result<()> {
-        self.change("DELETE FROM memos WHERE id = ?1", [&id.as_bytes()[..]])
+        self.change(id, "DELETE FROM memos WHERE id = ?1", [&id.as_bytes()[..]])
     }
 
     fn access(&self, memo_id: Uuid) -> Result<Option<AccessRecord>> {
@@ -183,13 +183,14 @@ impl Store for SqliteStore {
 
     fn put_access(&mut self, access: &AccessRecord) -> Result<()> {
         self.change(
+            access.memo_id,
             "INSERT OR REPLACE INTO access (memo_id, data) VALUES (?1, ?2)",
             params![&access.memo_id.as_bytes()[..], json(access)],
         )
     }
 
     fn delete_access(&mut self, memo_id: Uuid) -> Result<()> {
-        self.change("DELETE FROM access WHERE memo_id = ?1", [&memo_id.as_bytes()[..]])
+        self.change(memo_id, "DELETE FROM access WHERE memo_id = ?1", [&memo_id.as_bytes()[..]])
     }
 
     fn state(&self, memo_id: Uuid) -> Result<Option<StateRecord>> {
@@ -202,13 +203,14 @@ impl Store for SqliteStore {
 
     fn put_state(&mut self, state: &StateRecord) -> Result<()> {
         self.change(
+            state.memo_id,
             "INSERT OR REPLACE INTO states (memo_id, dirty, data) VALUES (?1, ?2, ?3)",
             params![&state.memo_id.as_bytes()[..], state.dirty, json(state)],
         )
     }
 
     fn delete_state(&mut self, memo_id: Uuid) -> Result<()> {
-        self.change("DELETE FROM states WHERE memo_id = ?1", [&memo_id.as_bytes()[..]])
+        self.change(memo_id, "DELETE FROM states WHERE memo_id = ?1", [&memo_id.as_bytes()[..]])
     }
 
     fn attachment(&self, id: Uuid) -> Result<Option<AttachmentRecord>> {
@@ -256,6 +258,13 @@ impl Store for SqliteStore {
             )?;
         }
         Ok(data)
+    }
+
+    fn has_blob(&self, id: Uuid, kind: AttachmentKind) -> Result<bool> {
+        self.conn
+            .prepare_cached("SELECT 1 FROM blobs WHERE id = ?1 AND kind = ?2")
+            .and_then(|mut stmt| stmt.exists(params![&id.as_bytes()[..], kind_code(kind)]))
+            .map_err(store)
     }
 
     fn put_blob(&mut self, id: Uuid, kind: AttachmentKind, envelope: &[u8]) -> Result<()> {

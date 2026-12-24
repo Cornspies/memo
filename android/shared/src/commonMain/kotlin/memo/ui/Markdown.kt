@@ -10,29 +10,30 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -40,7 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,6 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -76,21 +81,78 @@ class RenderContext(
     val onToggle: ((Int) -> Unit)?,
     /** Called with a UTF-16 character offset in the Markdown body and root Y tap coordinate when non-link content is tapped. */
     val onEdit: ((Int, Float) -> Unit)? = null,
+    /** Loaded images by id, for those that scroll out of the screen and back. */
+    val images: MutableMap<String, ImageBitmap> = mutableMapOf(),
 )
 
+/** What is laid out in one go: a block, one item of a list, or some lines of a paragraph. */
+class Part(val block: Block, val item: Int? = null, val gap: Dp = 10.dp)
+
+private fun parts(block: Block): List<Part> =
+    when (block) {
+        is Block.ListBlock ->
+            block.items.indices.map { Part(block, it, if (it < block.items.lastIndex) 4.dp else 10.dp) }
+        is Block.Paragraph -> lines(block)
+        else -> listOf(Part(block))
+    }
+
+/** Cuts a long paragraph at line breaks, which look the same between two parts without a gap. */
+private fun lines(paragraph: Block.Paragraph): List<Part> {
+    val parts = mutableListOf<Part>()
+    var from = 0
+    val all = paragraph.content
+    for ((i, inline) in all.withIndex()) {
+        if (inline is Inline.Break && i - from >= 40 && i < all.lastIndex) {
+            val image = all[i - 1] is Inline.Image || all[i + 1] is Inline.Image
+            parts.add(Part(paragraph.copy(content = all.subList(from, i)), gap = if (image) 6.dp else 0.dp))
+            from = i + 1
+        }
+    }
+    return parts + Part(paragraph.copy(content = all.subList(from, all.size)))
+}
+
+/** The parts of a body; none until it is rendered. */
 @Composable
-fun Markdown(ctx: RenderContext, body: String, modifier: Modifier = Modifier) {
-    var blocks by remember { mutableStateOf<List<Block>?>(null) }
+fun rememberParts(app: AppState, body: String): List<Part> {
+    var parts by remember { mutableStateOf<List<Part>>(emptyList()) }
     LaunchedEffect(body) {
-        blocks =
+        val blocks =
             try {
-                ctx.app.backend.render(body)
+                app.backend.render(body)
             } catch (e: BackendException) {
                 listOf(Block.Code(body, from = 0, to = body.length))
             }
+        parts = blocks.flatMap { parts(it) }
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        blocks?.forEach { Block(ctx, it) }
+    return parts
+}
+
+/** Lays out only the parts on the screen: a body can have a hundred thousand of them. */
+fun LazyListScope.markdown(ctx: RenderContext, parts: List<Part>) {
+    items(parts) { Part(ctx, it) }
+}
+
+private const val STEP = 200
+
+/** A body outside a lazy list, a step at a time. */
+@Composable
+fun Markdown(ctx: RenderContext, body: String, modifier: Modifier = Modifier) {
+    val parts = rememberParts(ctx.app, body)
+    var shown by remember(body) { mutableIntStateOf(STEP) }
+    Column(modifier) {
+        for (i in 0 until minOf(shown, parts.size)) Part(ctx, parts[i])
+        if (parts.size > shown) TextButton({ shown += STEP }) { Text("Show more") }
+    }
+}
+
+@Composable
+private fun Part(ctx: RenderContext, part: Part) {
+    Box(Modifier.padding(bottom = part.gap)) {
+        if (part.block is Block.ListBlock && part.item != null) {
+            Item(ctx, part.block, part.item)
+        } else {
+            Block(ctx, part.block)
+        }
     }
 }
 
@@ -110,36 +172,22 @@ private fun Block(ctx: RenderContext, block: Block) {
                     else -> type.titleSmall
                 },
             )
-        is Block.Quote ->
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
-                Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    block.blocks.forEach { Block(ctx, it) }
+        is Block.Quote -> {
+            val bar = MaterialTheme.colorScheme.outlineVariant
+            // Drawn, not laid out: a layout as high as the quote fails for long ones.
+            val line =
+                Modifier.drawBehind {
+                    val width = 3.dp.toPx()
+                    val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+                    drawRect(bar, Offset(left, 0f), Size(width, size.height))
                 }
+            Column(Modifier.fillMaxWidth().then(line).padding(start = 15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                block.blocks.forEach { Block(ctx, it) }
             }
+        }
         is Block.ListBlock ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                block.items.forEachIndexed { i, item ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                        val task = item.task
-                        if (task != null) {
-                            Checkbox(
-                                task.checked,
-                                onCheckedChange = ctx.onToggle?.let { toggle -> { toggle(task.offset) } },
-                                modifier = Modifier.size(28.dp).padding(end = 6.dp),
-                            )
-                        } else {
-                            Text(
-                                block.start?.let { "${it + i}." } ?: "•",
-                                style = type.bodyLarge,
-                                modifier = Modifier.widthIn(min = 22.dp).padding(end = 4.dp),
-                            )
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            item.blocks.forEach { Block(ctx, it) }
-                        }
-                    }
-                }
+                block.items.indices.forEach { Item(ctx, block, it) }
             }
         is Block.Code -> {
             val onEdit = ctx.onEdit
@@ -218,6 +266,30 @@ private fun Block(ctx: RenderContext, block: Block) {
             } else {
                 HorizontalDivider()
             }
+        }
+    }
+}
+
+@Composable
+private fun Item(ctx: RenderContext, list: Block.ListBlock, index: Int) {
+    val item = list.items[index]
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        val task = item.task
+        if (task != null) {
+            Checkbox(
+                task.checked,
+                onCheckedChange = ctx.onToggle?.let { toggle -> { toggle(task.offset) } },
+                modifier = Modifier.size(28.dp).padding(end = 6.dp),
+            )
+        } else {
+            Text(
+                list.start?.let { "${it + index}." } ?: "•",
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.widthIn(min = 22.dp).padding(end = 4.dp),
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            item.blocks.forEach { Block(ctx, it) }
         }
     }
 }
@@ -329,16 +401,17 @@ private fun annotated(ctx: RenderContext, run: List<Inline>): MappedText {
                                 fontFamily = if (inline.code) FontFamily.Monospace else null,
                                 background = if (inline.code) colors.surfaceContainerHigh else Color.Unspecified,
                             )
+                        // Styles make a long text slow to lay out, so plain text gets none.
+                        val plain = spanStyle == SpanStyle()
+                        fun add() = if (plain) append(inline.text) else withStyle(spanStyle) { append(inline.text) }
                         val link = inline.link
                         if (link != null && link.startsWith("memo:")) {
                             val target = link.removePrefix("memo:")
-                            withLink(LinkAnnotation.Clickable(link, linkStyle) { ctx.app.go(Screen.Memo(target)) }) {
-                                withStyle(spanStyle) { append(inline.text) }
-                            }
+                            withLink(LinkAnnotation.Clickable(link, linkStyle) { ctx.app.go(Screen.Memo(target)) }) { add() }
                         } else if (link != null) {
-                            withLink(LinkAnnotation.Url(link, linkStyle)) { withStyle(spanStyle) { append(inline.text) } }
+                            withLink(LinkAnnotation.Url(link, linkStyle)) { add() }
                         } else {
-                            withStyle(spanStyle) { append(inline.text) }
+                            add()
                         }
                     }
                     is Inline.Tag -> {
@@ -400,14 +473,14 @@ private fun AttachmentImage(ctx: RenderContext, image: Inline.Image) {
         return
     }
     val version by ctx.app.backend.version.collectAsState()
-    var bitmap by remember(view.id) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(view.id) { mutableStateOf(ctx.images[view.id]) }
     var failed by remember(view.id) { mutableStateOf<String?>(null) }
     var open by remember { mutableStateOf(false) }
     val kind = if (view.thumb != null) "thumbnail" else "original"
     LaunchedEffect(view.id, version) {
         if (bitmap != null) return@LaunchedEffect
         try {
-            bitmap = ctx.app.backend.image(ctx.memoId, view.id, kind)
+            bitmap = ctx.app.backend.image(ctx.memoId, view.id, kind)?.also { ctx.images[view.id] = it }
             failed = null
         } catch (e: BackendException) {
             failed = errorText(e)

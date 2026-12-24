@@ -304,6 +304,10 @@ impl Client {
         json(&events)
     }
 
+    pub fn pending_rotations(&self) -> JsResult<String> {
+        Ok(json(&sync::pending_rotations(&self.store, &self.account).map_err(core)?))
+    }
+
     pub fn pending_uploads(&self) -> JsResult<String> {
         let uploads = sync::pending_uploads(&self.store).map_err(core)?;
         let uploads: Vec<UploadJson> = uploads
@@ -446,9 +450,10 @@ impl Client {
 
     // -- Sharing --
 
-    pub fn contact_trust(&self, user: &str) -> JsResult<String> {
+    pub fn contact_trust(&self, username: &str, user: &str) -> JsResult<String> {
         let user: UserInfo = parse(user)?;
-        let (trust, fingerprint) = sync::contact_trust(&self.store, self.account.user_id, &user).map_err(core)?;
+        let (trust, fingerprint) =
+            sync::contact_trust(&self.store, self.account.user_id, username, &user).map_err(core)?;
         Ok(json(&TrustJson { trust, fingerprint }))
     }
 

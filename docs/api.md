@@ -8,7 +8,7 @@ private interface.
 - JSON request and response bodies (`Content-Type: application/json`), except attachment blobs.
 - Binary fields are base64url without padding. IDs are UUIDv7 strings. Times are Unix milliseconds.
   (See [crypto.md](crypto.md#encoding-conventions).)
-- Clients send `Memo-Client: <web|desktop|android>/<version>`. The server answers with `Memo-Api: 1`.
+- Clients send `Memo-Client: <web|desktop|android|ios>/<version>`. The server answers with `Memo-Api: 1`.
 - Errors:
   ```json
   { "error": { "code": "conflict", "message": "human-readable detail" } }
@@ -65,7 +65,8 @@ usernames this returns a fake but stable salt; it never returns 404.
   "device": { "name": "Pixel 9", "kind": "android" }
 }
 ```
-→ `201 {"device_id": "…", "token": "…"}`. For `kind: "web"` the response sets the cookie and omits `token`.
+→ `201 {"device_id": "…", "token": "…"}`. The device's `kind` is `web`, `desktop`, `android` or `ios`. For
+`web` the response sets the cookie and omits `token`.
 Errors: `invite_invalid`, `conflict` (username or user_id taken), `bad_request` (KDF parameters below
 the minimum, or a public key no key can be wrapped to).
 
@@ -140,7 +141,8 @@ No server endpoint is needed.
 
 ### `GET /users/lookup?username=alice` and `GET /users/{id}`
 → `200 {"user_id", "username", "public_key"}`. Only exact matches are returned; there is no user listing.
-Clients pin the result (see [crypto.md](crypto.md#contact-keys-trust-on-first-use)).
+Clients check that it is the username they asked for and pin the result (see
+[crypto.md](crypto.md#contact-keys-trust-on-first-use)).
 
 ## Sync
 
@@ -166,7 +168,9 @@ already a member → `409`.
 → `204`
 
 ### `POST /memos/{id}/revoke`
-Removes members and rotates the key, as one atomic operation.
+Removes members and rotates the key, as one atomic operation. `user_ids` may be empty: that only rotates
+the key. `new_key_version` can be any version above the current one, since a client may know versions
+that a restored server lost ([sync.md](sync.md#reset)).
 ```json
 { "user_ids": ["…"],
   "base_version": 9, "new_key_version": 3, "ciphertext": "<payload as version 10 under key 3>",
@@ -232,4 +236,6 @@ lock out other addresses. Unknown usernames are counted the same way to avoid le
 usernames. Checking the current `auth_key` (`/auth/password`, `DELETE /me`) backs off per account.
 
 The client IP is taken from `X-Forwarded-For` **only** if the connection comes from a configured
-trusted proxy address. An IPv6 client counts as its /64 network.
+trusted proxy address. Read from its end, it is the first entry that is not a trusted proxy itself. An
+entry that is no IP address ends the search, because the client may have made up what comes before it;
+then the last proxy's address counts. An IPv6 client counts as its /64 network.

@@ -8,6 +8,8 @@ use crate::payload::MemoPayload;
 
 const TITLE_CHARS: usize = 100;
 const PREVIEW_CHARS: usize = 200;
+/// Longer lines are cut before their markup is stripped, which takes quadratic time at worst.
+const MAX_LINE: usize = 4096;
 pub(crate) const ATTACHMENT_SCHEME: &str = "attachment:";
 pub(crate) const MEMO_SCHEME: &str = "memo:";
 
@@ -37,13 +39,13 @@ fn content_lines(body: &str) -> impl Iterator<Item = String> + '_ {
                 fence = None;
                 return None;
             }
-            return Some(line.trim().to_owned()).filter(|l| !l.is_empty());
+            return Some(line[..line.floor_char_boundary(MAX_LINE)].trim().to_owned()).filter(|l| !l.is_empty());
         }
         if let Some(open) = Fence::parse(line) {
             fence = Some(open);
             return None;
         }
-        let text = strip_markers(line);
+        let text = strip_markers(&line[..line.floor_char_boundary(MAX_LINE)]);
         (!text.is_empty()).then_some(text)
     })
 }
@@ -335,6 +337,8 @@ mod tests {
         assert_eq!(title(&"x".repeat(150)).chars().count(), TITLE_CHARS + 1);
         assert_eq!(title("```\ncode line\n```"), "code line");
         assert_eq!(preview("# T\n```\ncode\n```\nafter"), "code after");
+        // Takes minutes if the time grows with the square of the length.
+        assert_eq!(title(&"[".repeat(1 << 20)).chars().count(), TITLE_CHARS + 1);
     }
 
     #[test]

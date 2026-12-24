@@ -115,19 +115,17 @@ impl RateLimiter {
 
 /// Peer IP, or nearest untrusted `X-Forwarded-For` entry when behind a trusted proxy.
 pub fn client_ip(headers: &HeaderMap, peer: Option<IpAddr>, trusted: &[Cidr]) -> IpAddr {
-    let peer = peer.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let is_trusted = |ip: IpAddr| trusted.iter().any(|net| net.contains(ip));
-    if !is_trusted(peer) {
-        return peer;
+    let mut client = peer.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let entries = headers.get_all("x-forwarded-for").iter().rev();
+    for entry in entries.flat_map(|v| v.to_str().unwrap_or_default().rsplit(',')) {
+        if !trusted.iter().any(|net| net.contains(client)) {
+            break;
+        }
+        // Whatever is left of an entry that is no address may be the client's own invention.
+        let Ok(ip) = entry.trim().parse() else { break };
+        client = ip;
     }
-    let forwarded: Vec<IpAddr> = headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .filter_map(|ip| ip.trim().parse().ok())
-        .collect();
-    forwarded.iter().rev().copied().find(|ip| !is_trusted(*ip)).or(forwarded.first().copied()).unwrap_or(peer)
+    client
 }
 
 #[cfg(test)]
@@ -190,5 +188,10 @@ mod tests {
         assert_eq!(client_ip(&headers, Some(local), &trusted), "198.51.100.7".parse::<IpAddr>().unwrap());
         assert_eq!(client_ip(&headers, Some(outside), &trusted), outside);
         assert_eq!(client_ip(&HeaderMap::new(), Some(local), &trusted), local);
+        // Proxies append what they saw. If that is no address, what the client sent before it is not used.
+        headers.insert("x-forwarded-for", "203.0.113.9, 198.51.100.7:4711, 10.0.0.2".parse().unwrap());
+        assert_eq!(client_ip(&headers, Some(local), &trusted), "10.0.0.2".parse::<IpAddr>().unwrap());
+        headers.append("x-forwarded-for", "192.0.2.1".parse().unwrap());
+        assert_eq!(client_ip(&headers, Some(local), &trusted), outside);
     }
 }

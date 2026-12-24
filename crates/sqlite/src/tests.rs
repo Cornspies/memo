@@ -133,6 +133,7 @@ fn behaves_like_the_memory_store() {
                     epoch: rng.coin().then(|| "e".into()),
                     resetting: rng.coin(),
                     server_restored: rng.coin(),
+                    lost_keys: rng.coin().then_some(id).into_iter().collect(),
                 };
                 memory.set_meta(&meta).unwrap();
                 sqlite.set_meta(&meta).unwrap();
@@ -159,6 +160,7 @@ fn behaves_like_the_memory_store() {
                     permission: if rng.coin() { Permission::Write } else { Permission::Read },
                     members: vec![member],
                     keys: BTreeMap::from([(1, MemoKey::generate()), (2, MemoKey::generate())]),
+                    lost_key: rng.coin().then(|| (3, MemoKey::generate())),
                 };
                 memory.put_access(&access).unwrap();
                 sqlite.put_access(&access).unwrap();
@@ -270,11 +272,11 @@ fn views_follow_the_store() {
     let id = client::create_memo(&mut store, &account, MemoPayload::new("first #tag", 1), 1).unwrap();
     assert_eq!(views.memo_list(&store, &all).unwrap()[0].title, "first #tag");
 
-    let generation = store.generation();
+    let generation = store.changes().generation();
     store.put_blob(id, AttachmentKind::Original, b"envelope").unwrap();
     assert!(store.blob(id, AttachmentKind::Original).unwrap().is_some());
     assert_eq!(views.tag_counts(&store).unwrap().len(), 1);
-    assert_eq!(store.generation(), generation);
+    assert_eq!(store.changes().generation(), generation);
 
     client::edit_body(&mut store, id, "second", 2, false).unwrap();
     assert_eq!(views.memo_list(&store, &all).unwrap()[0].title, "second");

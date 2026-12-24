@@ -255,6 +255,13 @@ async function syncOnce(current: wasm.Client): Promise<SyncEvent[]> {
   } finally {
     events = JSON.parse(current.sync_finish());
   }
+  // Keys a restored server lost. If one fails, the memo says so and the next sync tries again.
+  for (const { memo_id, request } of JSON.parse(current.pending_rotations())) {
+    await http.text("POST", `/memos/${memo_id}/revoke`, JSON.stringify(request)).then(
+      () => (again = true),
+      () => {},
+    );
+  }
   const uploads: { memo_id: string; attachment_id: string; kind: AttachmentKind }[] = JSON.parse(
     current.pending_uploads(),
   );
@@ -356,7 +363,7 @@ async function attachImage(memoId: string, file: Blob, maxSide: number | null): 
 
 async function lookupUser(username: string) {
   const user = await http.json<UserInfo>("GET", `/users/lookup?username=${encodeURIComponent(username.trim())}`);
-  const trust = JSON.parse(unlocked().contact_trust(JSON.stringify(user)));
+  const trust = JSON.parse(unlocked().contact_trust(username, JSON.stringify(user)));
   return { ...user, ...trust };
 }
 

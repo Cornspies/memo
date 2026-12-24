@@ -11,7 +11,7 @@
 | Adversary | Can | Cannot (by design) |
 |---|---|---|
 | Someone with a copy of the database, blob directory or backups | See metadata (below). Try to brute-force a user's password offline against `auth_hash` / the KDF | Read content without guessing the password or having a recovery key. Argon2id parameters set the cost of guessing |
-| Malicious or compromised server, with users on **native clients** (desktop, Android) | Withhold or delay changes, refuse service, delete data, lie about memberships, serve wrong public keys to users who have not pinned them yet | Read content. Forge or modify memo content or attachments. Replay an old memo version as newer. Get itself added to a memo |
+| Malicious or compromised server, with users on **native clients** (desktop, Android, iOS) | Withhold or delay changes, refuse service, delete data, lie about memberships, serve wrong public keys to users who have not pinned them yet | Read content. Forge or modify memo content or attachments. Replay an old memo version as newer. Get itself added to a memo |
 | Malicious or compromised server, with users on the **web client** | Everything above, **plus** serve modified JavaScript/WASM that captures passwords or keys | None (see limitations) |
 | Another user on the same server | Look up usernames and public keys. Share memos with you | Read memos that were not shared with them. Access attachments of those memos |
 | Former member (after revocation) | Keep whatever they downloaded while they had access | Read any version written after revocation (the memo key is rotated) |
@@ -33,8 +33,8 @@ and contact verification state are encrypted.
 ## Out of scope
 
 - **Compromised or unlocked devices.** Native clients keep decrypted content in their local database
-  so they can search it, and rely on OS disk encryption (Android file-based encryption, LUKS on
-  Linux, BitLocker on Windows). Malware on a device sees what the user sees.
+  so they can search it, and rely on OS disk encryption (file-based encryption on Android and iOS,
+  LUKS on Linux, BitLocker on Windows). Malware on a device sees what the user sees.
 - **Denial of service by the server operator.** The operator can always delete data. Keep backups.
 - **Traffic analysis** beyond the metadata above.
 
@@ -50,7 +50,9 @@ and contact verification state are encrypted.
    A server that lies *at first contact* is only detected if the users compare fingerprints out of band.
 6. **The protocol has not been formally audited.**
 7. **Rollback across all of a user's devices.** A client rejects memo and vault versions lower than the
-   highest it has seen. A brand-new device, though, has no history to compare against: a server could
-   hand it an old vault, without the newer contact pins and share records, or old memo versions.
+   highest it has seen, and memo versions under an older key than the one it holds. A brand-new device,
+   though, has no history to compare against: a server could hand it an old vault, without the newer
+   contact pins and share records, or old memo versions and keys. What the user writes there could then
+   be read by someone they had removed, with the server's help.
 8. **A member who left keeps the memo key** until the owner removes them, which rotates it. The server
    stops sending them the memo, but the encryption alone does not keep them out.

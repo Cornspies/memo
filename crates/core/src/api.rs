@@ -67,6 +67,7 @@ pub enum DeviceKind {
     Web,
     Desktop,
     Android,
+    Ios,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +213,12 @@ pub struct Device {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteAccountRequest {
     pub auth_key: AuthKey,
+}
+
+/// 3 to 32 characters of a-z, 0-9, `_`, `.` and `-`.
+pub fn is_username(name: &str) -> bool {
+    (3..=32).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b))
 }
 
 /// `GET /users/lookup` and `GET /users/{id}`.

@@ -5,10 +5,12 @@ import kotlin.math.min
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -216,7 +218,7 @@ class NativeBackend(private val host: NativeHost) : Backend {
     private var scheduled: Job? = null
     private var failures = 0
     private val downloadsMutex = Mutex()
-    private val downloads = mutableMapOf<String, CompletableDeferred<Unit>>()
+    private val downloads = mutableMapOf<String, Deferred<Unit>>()
 
     init {
         scope.launch {
@@ -362,8 +364,9 @@ class NativeBackend(private val host: NativeHost) : Backend {
         session.value = Session.SignedOut
     }
 
-    override fun passwordProblem(password: String): String? =
+    override suspend fun passwordProblem(password: String): String? = core {
         bridge.call("password_problem", "password" to password).let { if (it.isNull) null else it.string }
+    }
 
     // ---- Sync ----
 
@@ -437,16 +440,24 @@ class NativeBackend(private val host: NativeHost) : Backend {
 
     private suspend fun syncOnce(): List<SyncEvent> {
         val api = api()
-        var body: Any? = core { bridge.call("sync_start", "now" to now()).obj }
+        // Passed on as they are: a page of changes can have several MB.
+        var body = core { bridge.call("sync_start", "now" to now()).data }
         val found = mutableListOf<SyncEvent>()
         try {
-            while (body is JsonObj) {
-                val request = body
-                val response = api.json("POST", "/sync", request).jsonObj()
-                body = core { bridge.call("sync_handle", "response" to response).raw }
+            while (body != null) {
+                val response = api.call("POST", "/sync", body).body
+                body = core { bridge.call("sync_handle", data = response).data }
             }
         } finally {
             core { bridge.call("sync_finish").array }.let { list -> found += list.mapObjects { it.toEvent() } }
+        }
+        for (rotation in core { bridge.call("pending_rotations").array }.mapObjects { it }) {
+            try {
+                api.json("POST", "/memos/${rotation.reqStr("memo_id")}/revoke", rotation.reqObj("request"))
+                requests.trySend(CompletableDeferred())
+            } catch (_: BackendException) {
+                // A key the restored server lost: the memo says so and the next sync tries again.
+            }
         }
         val uploads = core { bridge.call("pending_uploads").array }
         for (upload in uploads.mapObjects { it }) {
@@ -553,21 +564,21 @@ class NativeBackend(private val host: NativeHost) : Backend {
         val local = core { bridge.call("attachment", "memo_id" to memoId, "attachment_id" to attachmentId, "kind" to kind).data }
         if (local != null) return local
         val key = "$attachmentId/$kind"
-        val (download, mine) =
+        val download =
             downloadsMutex.withLock {
-                downloads[key]?.let { it to false } ?: CompletableDeferred<Unit>().also { downloads[key] = it }.let { it to true }
+                // In the backend's scope: others may wait for it when this caller is gone.
+                downloads.getOrPut(key) {
+                    scope.async {
+                        try {
+                            val envelope = api().call("GET", "/attachments/$attachmentId/$kind").body
+                            core { bridge.call("put_blob", "attachment_id" to attachmentId, "kind" to kind, data = envelope) }
+                            Unit
+                        } finally {
+                            downloadsMutex.withLock { downloads.remove(key) }
+                        }
+                    }
+                }
             }
-        if (mine) {
-            try {
-                val envelope = api().call("GET", "/attachments/$attachmentId/$kind").body
-                core { bridge.call("put_blob", "attachment_id" to attachmentId, "kind" to kind, data = envelope) }
-                download.complete(Unit)
-            } catch (e: Throwable) {
-                download.completeExceptionally(e)
-            } finally {
-                downloadsMutex.withLock { downloads.remove(key) }
-            }
-        }
         try {
             download.await()
         } catch (e: BackendException) {
@@ -671,7 +682,7 @@ class NativeBackend(private val host: NativeHost) : Backend {
     override suspend fun lookupUser(username: String): Contact {
         val name = encodeUriComponent(username.trim())
         val user = api().call("GET", "/users/lookup?username=$name").jsonObj()
-        val trust = core { bridge.call("contact_trust", "user" to user).obj }
+        val trust = core { bridge.call("contact_trust", "username" to username, "user" to user).obj }
         return Contact(
             user.reqStr("user_id"),
             user.reqStr("username"),
@@ -770,6 +781,7 @@ class NativeBackend(private val host: NativeHost) : Backend {
 
     private fun fileName(title: String, id: String): String {
         val slug = title.replace(Regex("[\\\\/:*?\"<>|#\\u0000-\\u001f]"), "").trim().take(60)
+            .trimEnd { it.isHighSurrogate() } // half of an emoji, which cannot be encoded
         return "${slug.ifEmpty { "untitled" }} (${id.takeLast(8)})"
     }
 

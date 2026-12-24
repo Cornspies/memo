@@ -1,7 +1,12 @@
 package memo.backend
 
+import memo.ui.BackendException
+
+/** Render trees need the most: 32 quotes and lists of up to four levels each. */
+private const val MAX_DEPTH = 256
+
 /** Minimal RFC 8259 JSON AST, parser, and serializer shared across native clients. */
-class JsonException(message: String) : RuntimeException(message)
+class JsonException(message: String) : BackendException("bad_server", message)
 
 class JsonObj(val map: Map<String, Any?> = emptyMap()) {
     fun isNull(key: String): Boolean = map[key] == null
@@ -163,6 +168,7 @@ object Json {
 
     private class Parser(private val s: String) {
         var pos = 0
+        private var depth = 0
 
         fun eof(): Boolean = pos >= s.length
 
@@ -179,8 +185,8 @@ object Json {
             skipWs()
             if (eof()) throw JsonException("unexpected end of JSON")
             return when (s[pos]) {
-                '{' -> parseObject()
-                '[' -> parseArray()
+                '{' -> nested(::parseObject)
+                '[' -> nested(::parseArray)
                 '"' -> parseString()
                 't' -> parseLiteral("true", true)
                 'f' -> parseLiteral("false", false)
@@ -188,6 +194,11 @@ object Json {
                 '-', in '0'..'9' -> parseNumber()
                 else -> throw JsonException("unexpected char '${s[pos]}' at $pos")
             }
+        }
+
+        private fun <T> nested(parse: () -> T): T {
+            if (++depth > MAX_DEPTH) throw JsonException("nested too deeply at $pos")
+            return parse().also { depth-- }
         }
 
         private fun parseLiteral(expected: String, result: Any?): Any? {

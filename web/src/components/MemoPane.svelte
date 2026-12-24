@@ -339,6 +339,15 @@
           <span class="spacer">You no longer have edit access. Save your changes as a new memo.</span>
           <button onclick={copy}>Save as a new memo</button>
         </div>
+      {:else if memo.push_error === "older_key"}
+        <div class="notice warning row">
+          <span class="spacer">
+            Server lost this memo's newest key. Changes are saved locally until {memo.own
+              ? "the next sync"
+              : "its owner syncs"}.
+          </span>
+          {#if !memo.own}<button onclick={copy}>Save as a new memo</button>{/if}
+        </div>
       {:else if memo.push_error === "quota_exceeded"}
         <p class="notice danger">Storage quota full. Changes are saved locally only.</p>
       {:else if memo.push_error === "invalid"}

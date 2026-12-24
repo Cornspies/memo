@@ -35,6 +35,8 @@ fun describe(event: SyncEvent): Notice? =
                 "Server had older data for a memo; local copy was re-uploaded.",
                 event.memoId,
             )
+        "older_key" ->
+            Notice(Tone.Warning, "Server lost a shared memo's newest key. Its owner has to sync first.", event.memoId)
         "cannot_decrypt" -> Notice(Tone.Danger, "Cannot decrypt a memo.", event.memoId)
         "newer_format" -> Notice(Tone.Warning, "Memo requires a newer app version to edit.", event.memoId)
         "key_rejected" -> Notice(Tone.Danger, "Shared memo key failed verification.", event.memoId)

@@ -17,7 +17,8 @@ use crate::{
     state::create_private_file,
 };
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("../migrations/0001_init.sql"), include_str!("../migrations/0002_ios_and_sizes.sql")];
 const MAX_READERS: usize = 8;
 const STATEMENT_CACHE: usize = 64;
 
@@ -265,17 +266,15 @@ pub fn permission(conn: &Connection, memo_id: Uuid, user_id: Uuid) -> rusqlite::
         .optional()
 }
 
+const USED_BYTES: &str = "SELECT
+       COALESCE((SELECT SUM(LENGTH(r.ciphertext)) FROM memo_revisions r JOIN memos m ON m.id = r.memo_id
+                 WHERE m.owner_id = ?1), 0)
+     + COALESCE((SELECT SUM(COALESCE(size, 0) + COALESCE(thumb_size, 0)) FROM attachments
+                 WHERE uploader_id = ?1 AND purged_at IS NULL), 0)";
+
 /// Bytes counted against a user's quota: their memos' revisions and the blobs they uploaded.
 pub fn used_bytes(conn: &Connection, user_id: Uuid) -> rusqlite::Result<u64> {
-    let used: i64 = conn.query_row(
-        "SELECT
-           COALESCE((SELECT SUM(LENGTH(r.ciphertext)) FROM memo_revisions r JOIN memos m ON m.id = r.memo_id
-                     WHERE m.owner_id = ?1), 0)
-         + COALESCE((SELECT SUM(COALESCE(size, 0) + COALESCE(thumb_size, 0)) FROM attachments
-                     WHERE uploader_id = ?1 AND purged_at IS NULL), 0)",
-        [user_id.as_bytes()],
-        |r| r.get(0),
-    )?;
+    let used: i64 = conn.prepare_cached(USED_BYTES)?.query_row([user_id.as_bytes()], |r| r.get(0))?;
     Ok(used as u64)
 }
 
@@ -314,5 +313,51 @@ impl Quota {
 
     pub fn forget(&mut self, user_id: Uuid) {
         self.users.remove(&user_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_older_databases() {
+        let path = std::env::temp_dir().join(format!("memo-migrate-{}.db", Uuid::now_v7()));
+        let insert = |conn: &Connection, id: u8, kind: &str| {
+            conn.execute(
+                "INSERT INTO devices VALUES (?1, x'00', 'device', ?2, ?1, 1, 2, NULL)",
+                params![[id].as_slice(), kind],
+            )
+        };
+        let old = connect(&path).unwrap();
+        old.execute_batch(MIGRATIONS[0]).unwrap();
+        old.execute_batch(
+            "INSERT INTO meta VALUES ('schema_version', '1'), ('epoch', 'e');
+             INSERT INTO users VALUES (x'00', 'alice', 'user', 0, '', x'', 1, 1, 1, '', x'', x'', x'', x'', NULL, 0, 0);",
+        )
+        .unwrap();
+        insert(&old, 1, "android").unwrap();
+        assert!(insert(&old, 2, "ios").is_err());
+        drop(old);
+
+        let db = Db::open(&path).unwrap();
+        db.write_blocking(|tx| {
+            assert_eq!(epoch(tx)?, "e");
+            insert(tx, 2, "ios")?;
+            let devices: i64 = tx.query_row("SELECT COUNT(*) FROM devices WHERE user_id = x'00'", [], |r| r.get(0))?;
+            assert_eq!(devices, 2);
+            // The quota check must not read the revisions themselves.
+            let plan: Vec<String> = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {USED_BYTES}"))?
+                .query_map([[0u8].as_slice()], |r| r.get(3))?
+                .collect::<Result<_, _>>()?;
+            assert!(plan.iter().any(|step| step.contains("COVERING INDEX memo_revisions_size")), "{plan:?}");
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 }

@@ -6,10 +6,11 @@
 
 Connection settings: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`.
 All writes go through a single writer connection; reads use a small pool. Schema migrations are
-embedded in the binary and run at startup.
+embedded in the binary and run at startup. They only go forward: an older binary refuses a database
+that a newer one has opened, so make a backup before you upgrade.
 
-UUIDs are stored as 16-byte `BLOB`s, times as Unix milliseconds. The schema below is
-`crates/server/migrations/0001_init.sql` (indexes omitted here).
+UUIDs are stored as 16-byte `BLOB`s, times as Unix milliseconds. The schema below is the result of all
+migrations in `crates/server/migrations/` (indexes omitted here).
 
 ```sql
 CREATE TABLE meta (
@@ -51,7 +52,7 @@ CREATE TABLE devices (
   id           BLOB PRIMARY KEY,
   user_id      BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name         TEXT NOT NULL,
-  kind         TEXT NOT NULL CHECK (kind IN ('web', 'desktop', 'android')),
+  kind         TEXT NOT NULL CHECK (kind IN ('web', 'desktop', 'android', 'ios')),
   token_hash   BLOB NOT NULL UNIQUE,           -- SHA-256 of the token
   created_at   INTEGER NOT NULL,
   last_seen_at INTEGER NOT NULL,
@@ -240,7 +241,7 @@ memo-server invite create [--role user|admin] [--expires 7d]    # prints the cod
 memo-server invite list                    # ids are the first 8 hex chars of the code's hash
 memo-server invite revoke <id>
 memo-server user list
-memo-server user disable <username>        # blocks login and revokes devices; shared memos stay readable for members
+memo-server user disable <username>        # blocks login and recovery, revokes devices; shared memos stay readable for members
 memo-server user enable <username>
 memo-server user set-quota <username> <size|default>
 memo-server user delete <username>         # same effect as DELETE /me
@@ -261,6 +262,8 @@ An admin **cannot** reset passwords or read memos. The recovery key is the only 
 off-site without additional encryption (metadata remains visible; see [threat-model.md](threat-model.md)).
 
 `memo-server restore <dir>` puts a backup in place and **generates a new `epoch`**, so clients run a reset sync and re-push data newer than the backup ([sync.md](sync.md#reset)). Always use this command to restore rather than copying files manually.
+
+The restored server does not know devices that signed in after the backup was made. It answers them with `401`, and native clients then delete their local copy, including changes newer than the backup. Before you restore, export the memos on such devices.
 
 ## Deployment
 

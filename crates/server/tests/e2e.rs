@@ -338,6 +338,22 @@ async fn devices_sync_share_and_revoke() {
 }
 
 #[tokio::test]
+async fn every_kind_of_device_can_sign_in() {
+    let server = TestServer::new();
+    let (alice, _) = register(&server, "alice").await;
+    let salt = prelogin_salt(&server, "alice").await;
+    let auth_key = derive_password_keys(PASSWORD, &salt, memo_core::KdfParams::DEFAULT).unwrap().auth_key;
+    for kind in [DeviceKind::Web, DeviceKind::Android, DeviceKind::Ios] {
+        let request = LoginRequest { username: "alice".into(), auth_key: auth_key.clone(), device: device(kind) };
+        let (status, body) = server.call(Method::POST, "/auth/login", None, Some(json!(request))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (_, devices) = server.call(Method::GET, "/devices", Some(&alice.token), None).await;
+    let kinds: Vec<&str> = devices.as_array().unwrap().iter().map(|d| d["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["desktop", "web", "android", "ios"]);
+}
+
+#[tokio::test]
 async fn attachments_roundtrip() {
     let server = TestServer::new();
     let (mut alice, _) = register(&server, "alice").await;
@@ -458,6 +474,49 @@ async fn recovery_replaces_the_password_and_revokes_devices() {
 }
 
 #[tokio::test]
+async fn disabling_a_user_ends_a_recovery() {
+    let server = TestServer::new();
+    let (alice, recovery_key) = register(&server, "alice").await;
+    let request = RecoverRequest { username: "alice".into(), recovery_auth_key: recovery_key.auth_key() };
+    let (_, body) = server.call(Method::POST, "/auth/recover", None, Some(json!(request))).await;
+    let password = alice.account.change_password("a completely new password").unwrap();
+    let rotation = alice.account.new_recovery_key();
+    let request = json!(RecoverCompleteRequest {
+        recovery_token: body["recovery_token"].as_str().unwrap().into(),
+        kdf: KdfConfig { salt: password.kdf_salt, params: password.kdf },
+        auth_key: password.auth_key,
+        enc_account_key: password.enc_account_key,
+        recovery_auth_key: rotation.recovery_auth_key,
+        enc_account_key_recovery: rotation.enc_account_key_recovery,
+        device: device(DeviceKind::Desktop),
+    });
+    for disabled in [true, false] {
+        admin::user_set_disabled(&server.app.db, "alice", disabled).unwrap();
+        let (status, _) = server.call(Method::POST, "/auth/recover/complete", None, Some(request.clone())).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    assert!(login(&server, "alice", PASSWORD).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_login_does_not_outlive_a_password_change() {
+    let server = TestServer::new();
+    register(&server, "alice").await;
+    let salt = prelogin_salt(&server, "alice").await;
+    let old = derive_password_keys(PASSWORD, &salt, memo_core::KdfParams::DEFAULT).unwrap().auth_key;
+    // The login has read the old hash and waits for its turn to check it while the password changes.
+    let slots = server.app.hashing.acquire_many(server.app.hashing.available_permits() as u32).await.unwrap();
+    let login = login_from(&server, "alice", &old, "203.0.113.9");
+    let change = async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let new = memo_server::auth::hash_credential(&[7; 32]);
+        server.app.db.write_blocking(|tx| Ok(tx.execute("UPDATE users SET auth_hash = ?1", [new])?)).unwrap();
+        drop(slots);
+    };
+    assert_eq!(tokio::join!(login, change).0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn restore_from_backup_makes_clients_push_back() {
     let server = TestServer::new();
     let (mut alice, _) = register(&server, "alice").await;
@@ -482,6 +541,59 @@ async fn restore_from_backup_makes_clients_push_back() {
     other.sync(&restored).await;
     assert_eq!(other.body(kept), "kept, newer");
     assert_eq!(other.body(lost), "after the backup");
+    let _ = std::fs::remove_dir_all(backup_dir);
+}
+
+#[tokio::test]
+async fn a_restore_gives_removed_members_nothing_new() {
+    let server = TestServer::new();
+    let (mut alice, _) = register(&server, "alice").await;
+    let (mut bob, _) = register(&server, "bob").await;
+    let removed_later = alice.create("bob may read this");
+    let shared_later = alice.create("bob may read this, too");
+    alice.sync(&server).await;
+    alice.share(&server, removed_later, "bob", Permission::Write).await;
+    alice.sync(&server).await;
+    let backup_dir = server.dir.with_extension("backup");
+    admin::backup(&server.app.db, &server.dir, &backup_dir).unwrap();
+
+    alice.share(&server, shared_later, "bob", Permission::Write).await;
+    alice.sync(&server).await;
+    bob.sync(&server).await;
+    for id in [removed_later, shared_later] {
+        assert_eq!(revoke(&server, &mut alice, id, &[bob.account.user_id]).await, StatusCode::OK);
+        alice.edit(id, "written after bob was gone");
+    }
+    alice.sync(&server).await;
+
+    let restored_dir = server.dir.with_extension("restored");
+    admin::restore(&backup_dir, &restored_dir).unwrap();
+    let restored = TestServer::at(restored_dir);
+    alice.sync(&restored).await;
+    bob.sync(&restored).await;
+    assert_eq!(bob.body(removed_later), "bob may read this", "a member again, but without the new text");
+    let mut rotations = client::pending_rotations(&alice.store, &alice.account).unwrap();
+    rotations.sort_by_key(|r| r.memo_id);
+    let removed: Vec<_> = rotations.iter().map(|r| (r.memo_id, r.request.user_ids.clone())).collect();
+    assert_eq!(removed, [(removed_later, vec![bob.account.user_id]), (shared_later, vec![])]);
+    for rotation in rotations {
+        let path = format!("/memos/{}/revoke", rotation.memo_id);
+        let (status, body) =
+            restored.call(Method::POST, &path, Some(&alice.token), Some(json!(rotation.request))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    alice.sync(&restored).await;
+    bob.sync(&restored).await;
+    assert!(bob.store.memo(removed_later).unwrap().is_none());
+    let mut other = login(&restored, "alice", PASSWORD).await.unwrap();
+    other.sync(&restored).await;
+    for id in [removed_later, shared_later] {
+        assert_eq!((other.body(id).as_str(), other.memo(id).key_version), ("written after bob was gone", 3));
+    }
+    // Versions have a gap now. Sharing still works.
+    alice.share(&restored, removed_later, "bob", Permission::Read).await;
+    bob.sync(&restored).await;
+    assert_eq!(bob.body(removed_later), "written after bob was gone");
     let _ = std::fs::remove_dir_all(backup_dir);
 }
 

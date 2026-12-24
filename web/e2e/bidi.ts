@@ -7,7 +7,7 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class Browser {
   ws!: WebSocket;
   next = 1;
-  pending = new Map<number, (m: any) => void>();
+  pending = new Map<number, { ok: (m: any) => void; err: (e: Error) => void }>();
   logs: { level: string; text: string }[] = [];
   proc?: ChildProcess;
 
@@ -45,19 +45,24 @@ export class Browser {
     this.ws.onmessage = (e) => {
       const m = JSON.parse(String(e.data));
       if (m.id && this.pending.has(m.id)) {
-        this.pending.get(m.id)!(m);
+        this.pending.get(m.id)!.ok(m);
         this.pending.delete(m.id);
       } else if (m.method === "log.entryAdded") {
         this.logs.push({ level: m.params.level, text: m.params.text });
       }
+    };
+    this.ws.onclose = () => {
+      for (const { err } of this.pending.values()) err(new Error("Firefox is gone"));
+      this.pending.clear();
     };
     await this.send("session.new", { capabilities: {} });
     await this.send("session.subscribe", { events: ["log.entryAdded"] });
   }
 
   async send(method: string, params: any): Promise<any> {
+    if (this.ws.readyState !== WebSocket.OPEN) throw new Error("Firefox is gone");
     const id = this.next++;
-    const reply = new Promise<any>((r) => this.pending.set(id, r));
+    const reply = new Promise<any>((ok, err) => this.pending.set(id, { ok, err }));
     this.ws.send(JSON.stringify({ id, method, params }));
     const m = await reply;
     if (m.type === "error") throw new Error(`${method}: ${m.error}: ${m.message}`);

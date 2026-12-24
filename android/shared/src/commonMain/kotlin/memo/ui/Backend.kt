@@ -23,7 +23,7 @@ interface Backend {
     suspend fun finishOnboarding()
     /** Signs out and deletes this device's copy, unsynced changes included. */
     suspend fun logout()
-    fun passwordProblem(password: String): String?
+    suspend fun passwordProblem(password: String): String?
 
     suspend fun sync()
     /** The app came to the foreground. */
@@ -79,7 +79,7 @@ interface Backend {
 }
 
 /** Errors from the backend: `code` is an API error code or a memo-core error name. */
-class BackendException(val code: String, message: String, val status: Int = 0) : Exception(message)
+open class BackendException(val code: String, message: String, val status: Int = 0) : Exception(message)
 
 /** What only the platform can do. */
 interface Platform {

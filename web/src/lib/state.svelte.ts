@@ -82,7 +82,7 @@ export function isSaved(saved: SavedFilter): boolean {
 export const route = $state({ memo: null as string | null, settings: false });
 
 function parseRoute() {
-  const hash = decodeURIComponent(location.hash.slice(1));
+  const hash = location.hash.slice(1);
   route.memo = /^\/memo\/([0-9a-f-]{36})$/.exec(hash)?.[1] ?? null;
   route.settings = hash === "/settings";
 }
@@ -134,6 +134,8 @@ function describe(event: SyncEvent): [Toast["kind"], string, string?] | null {
       ];
     case "server_lost_data":
       return ["info", "Server had older data for a memo; local copy was re-uploaded.", event.memo_id];
+    case "older_key":
+      return ["warning", "Server lost a shared memo's newest key. Its owner has to sync first.", event.memo_id];
     case "cannot_decrypt":
       return ["danger", "Cannot decrypt a memo.", event.memo_id];
     case "newer_format":

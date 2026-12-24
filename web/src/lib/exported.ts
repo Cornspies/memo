@@ -10,7 +10,8 @@ function fileName(title: string, id: string) {
   const slug = title
     .replace(/[\\/:*?"<>|#\u0000-\u001f]/g, "")
     .trim()
-    .slice(0, 60);
+    .slice(0, 60)
+    .replace(/[\ud800-\udbff]$/, ""); // half of an emoji, which cannot be encoded
   return `${slug || "untitled"} (${id.slice(-8)})`;
 }
 

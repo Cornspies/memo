@@ -1,5 +1,6 @@
 //! Request builders for sharing and revoking (online-only REST calls, see `docs/api.md#sharing`).
 
+use serde::Serialize;
 use uuid::Uuid;
 
 use super::{
@@ -29,7 +30,7 @@ pub fn prepare_share<S: Store>(
         let access = store.access(memo.id)?.ok_or(Error::NotFound)?;
         match ops::check_pin(store, user.user_id, &user.username, user.public_key, now)? {
             PinCheck::Matches | PinCheck::Pinned => {}
-            PinCheck::Changed(_) | PinCheck::NameTaken => return Err(Error::KeyChanged(user.user_id)),
+            PinCheck::Changed(_) | PinCheck::NameRefused => return Err(Error::KeyChanged(user.user_id)),
             PinCheck::Unavailable => return Err(Error::ReadOnly),
         }
         let keys = access
@@ -64,7 +65,8 @@ pub fn prepare_revoke<S: Store>(
     let memo = owned_on_server(store, account, memo_id)?;
     let base = memo.base.as_ref().filter(|_| memo.undecoded.is_none()).ok_or(Error::ReadOnly)?;
     let access = store.access(memo_id)?.ok_or(Error::NotFound)?;
-    let new_key_version = access.keys.keys().max().copied().unwrap_or(0) + 1;
+    // Above every version seen: a restored server may have lost some.
+    let new_key_version = access.newest_key().map_or(0, |(version, _)| version) + 1;
     let new_key = MemoKey::generate();
     let base_version = memo.server_version;
     let ctx = MemoContext { memo_id, version: base_version + 1, key_version: new_key_version };
@@ -105,6 +107,7 @@ pub fn apply_revoke<S: Store>(store: &mut S, prepared: PreparedRevoke, response:
         let mut memo = store.memo(memo_id)?.ok_or(Error::NotFound)?;
         let mut access = store.access(memo_id)?.ok_or(Error::NotFound)?;
         access.keys.insert(request.new_key_version, new_key);
+        access.lost_key = None;
         access.members.retain(|m| !request.user_ids.contains(&m.user_id));
         memo.server_version = response.version;
         memo.key_version = request.new_key_version;
@@ -114,6 +117,35 @@ pub fn apply_revoke<S: Store>(store: &mut S, prepared: PreparedRevoke, response:
         ops::forget_shares(store, memo_id, Some(&request.user_ids))?;
         Ok(())
     })
+}
+
+/// Replaces a key the server lost in a restore, with `POST /memos/{id}/revoke`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Rotation {
+    pub memo_id: Uuid,
+    pub request: RevokeRequest,
+}
+
+/// Rotations for own memos (`docs/sync.md#reset`). The next sync brings the new keys.
+pub fn pending_rotations<S: Store>(store: &S, account: &UnlockedAccount) -> Result<Vec<Rotation>> {
+    let mut rotations = Vec::new();
+    if store.vault()?.is_none_or(|v| v.newer_format) {
+        return Ok(rotations);
+    }
+    for memo_id in store.meta()?.lost_keys {
+        let (Some(memo), Some(access)) = (store.memo(memo_id)?, store.access(memo_id)?) else { continue };
+        if access.lost_key.is_none() || memo.pending_delete || memo.conflict.is_some() {
+            continue;
+        }
+        // Whoever the owner removed since the backup is a member again.
+        let shared = ops::shared_with(store, memo_id)?;
+        let members = access.members.iter().map(|m| m.user_id);
+        let removed: Vec<Uuid> = members.filter(|id| *id != account.user_id && !shared.contains(id)).collect();
+        if let Ok(PreparedRevoke { request, .. }) = prepare_revoke(store, account, memo_id, &removed) {
+            rotations.push(Rotation { memo_id, request });
+        }
+    }
+    Ok(rotations)
 }
 
 fn owned_on_server<S: Store>(store: &S, account: &UnlockedAccount, memo_id: Uuid) -> Result<MemoRecord> {

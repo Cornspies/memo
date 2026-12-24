@@ -19,6 +19,7 @@ crates/wasm     WASM bindings for the browser (in-memory store)
 web/            Svelte + TypeScript frontend (browser and desktop)
 desktop/        Tauri desktop client using crates/native and crates/sqlite
 android/        Compose Multiplatform Android client using crates/android and crates/sqlite
+ios/            The same client for iOS, using crates/ios and crates/sqlite
 ```
 
 Cryptography, payload formats, and three-way merging are implemented in `crates/core`.

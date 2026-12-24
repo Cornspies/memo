@@ -388,7 +388,11 @@ impl Device {
     }
 
     fn sync(&mut self, server: &mut Server) -> Vec<SyncEvent> {
-        let mut session = SyncSession::start(&mut self.store, &self.account, 1000).unwrap();
+        let session = SyncSession::start(&mut self.store, &self.account, 1000).unwrap();
+        self.finish(server, session)
+    }
+
+    fn finish(&mut self, server: &mut Server, mut session: SyncSession) -> Vec<SyncEvent> {
         loop {
             let response = server.sync(self.account.user_id, session.request());
             if session.handle(&mut self.store, &self.account, response).unwrap() == Step::Done {
@@ -1074,14 +1078,14 @@ fn a_pinned_name_under_another_user_id_is_refused() {
     verify_contact(&mut a.store, bob.user_id).unwrap();
     a.sync(&mut server);
     let real = UserInfo { user_id: bob.user_id, username: "bob".into(), public_key: *bob.keypair.public_key() };
-    assert_eq!(contact_trust(&a.store, alice.user_id, &real).unwrap().0, Trust::Verified);
+    assert_eq!(contact_trust(&a.store, alice.user_id, "bob", &real).unwrap().0, Trust::Verified);
 
     // The server answers a lookup of "bob" with another account.
     let second = a.create("for bob only");
     a.sync(&mut server);
     let other = user(&mut server, "bob");
-    let fake = UserInfo { user_id: other.user_id, username: "Bob".into(), public_key: *other.keypair.public_key() };
-    assert_eq!(contact_trust(&a.store, alice.user_id, &fake).unwrap().0, Trust::Changed);
+    let fake = UserInfo { user_id: other.user_id, username: "bob".into(), public_key: *other.keypair.public_key() };
+    assert_eq!(contact_trust(&a.store, alice.user_id, " Bob ", &fake).unwrap().0, Trust::Changed);
     assert_eq!(
         prepare_share(&mut a.store, &a.account, second, &fake, Permission::Read, 9).unwrap_err(),
         crate::Error::KeyChanged(other.user_id)
@@ -1264,4 +1268,223 @@ fn memory_store_evicts_the_least_recently_used_blobs() {
     assert!(cached(&store, ids[0]), "waiting to be uploaded");
     assert!(cached(&store, ids[1]), "read last");
     assert!(!cached(&store, ids[2]));
+}
+
+/// Alice shares a memo with bob, removes him and writes on. Returns the server as it was before.
+fn write_after_revoking(server: &mut Server, a: &mut Device, b: &mut Device) -> (Uuid, Server, crate::keys::MemoKey) {
+    let id = a.create("with bob");
+    a.sync(server);
+    share(server, a, id, &b.account, Permission::Write);
+    a.sync(server);
+    b.sync(server);
+    let bobs_key = b.store.access(id).unwrap().unwrap().keys[&1].clone();
+    let before = server.clone();
+    revoke(server, a, id, &[b.account.user_id]);
+    a.edit(id, "without bob");
+    a.sync(server);
+    (id, before, bobs_key)
+}
+
+/// What clients do after a sync round (`docs/sync.md#reset`).
+fn rotate(server: &mut Server, owner: &mut Device) -> Vec<(Uuid, Vec<Uuid>)> {
+    let rotations = pending_rotations(&owner.store, &owner.account).unwrap();
+    for rotation in &rotations {
+        server.revoke(owner.account.user_id, rotation.memo_id, &rotation.request);
+    }
+    owner.sync(server);
+    rotations.into_iter().map(|r| (r.memo_id, r.request.user_ids)).collect()
+}
+
+/// Whether `key` opens what the server holds for the memo.
+fn opens(server: &Server, id: Uuid, key: &crate::keys::MemoKey) -> bool {
+    let memo = &server.memos[&id];
+    let ctx = crate::content::MemoContext { memo_id: id, version: memo.version, key_version: memo.key_version };
+    crate::content::open_memo(key, &ctx, memo.ciphertext.as_ref().unwrap()).is_ok()
+}
+
+#[test]
+fn a_version_under_an_older_key_is_refused() {
+    let mut server = Server::new();
+    let (alice, bob) = (user(&mut server, "alice"), user(&mut server, "bob"));
+    let (mut a, mut b) = (Device::new(&alice), Device::new(&bob));
+    let (id, _, bobs_key) = write_after_revoking(&mut server, &mut a, &mut b);
+
+    // Bob and the server write the next version under the key bob still has.
+    let version = server.memos[&id].version + 1;
+    let ctx = crate::content::MemoContext { memo_id: id, version, key_version: 1 };
+    let forged = crate::content::seal_memo(&bobs_key, &ctx, &MemoPayload::new("forged", 1)).unwrap();
+    let memo = server.memos.get_mut(&id).unwrap();
+    (memo.version, memo.key_version, memo.ciphertext) = (version, 1, Some(forged));
+    server.fan_out(Entity::Memo(id), [alice.user_id]);
+    let events = a.sync(&mut server);
+    assert_eq!(events, vec![SyncEvent::Rollback { memo_id: id, version, highest_seen: version - 1 }]);
+    assert_eq!(a.body(id), "without bob");
+    a.edit(id, "a secret");
+    a.sync(&mut server);
+    assert_eq!(server.memos[&id].version, version, "nothing was written under the old key");
+}
+
+#[test]
+fn a_restore_from_before_a_revocation_gives_the_removed_member_nothing_new() {
+    let mut server = Server::new();
+    let (alice, bob, carol) = (user(&mut server, "alice"), user(&mut server, "bob"), user(&mut server, "carol"));
+    let (mut a, mut b) = (Device::new(&alice), Device::new(&bob));
+    let (id, before, bobs_key) = write_after_revoking(&mut server, &mut a, &mut b);
+    let mut a2 = Device::new(&alice);
+    a2.sync(&mut server);
+
+    server = Server { epoch: "epoch-2".into(), ..before };
+    server.register("carol", &carol);
+    assert!(a.sync(&mut server).contains(&SyncEvent::ServerLostData { memo_id: id }));
+    let push_error = |d: &Device| memo_detail(&d.store, alice.user_id, id).unwrap().summary.push_error;
+    assert_eq!((a.body(id).as_str(), push_error(&a)), ("without bob", Some(PushError::OlderKey)));
+    assert!(opens(&server, id, &bobs_key) && server.memos[&id].version == 1, "the old version only");
+    a.edit(id, "without bob, edited");
+    assert!(a.sync(&mut server).is_empty(), "said once");
+    assert_eq!(server.memos[&id].version, 1);
+
+    // Bob is a member again, but alice's vault knows better. Removing him rotates the key and pushes.
+    assert_eq!(rotate(&mut server, &mut a), vec![(id, vec![bob.user_id])]);
+    assert!(rotate(&mut server, &mut a).is_empty());
+    assert!(clean(&a, id) && push_error(&a).is_none());
+    assert!(!opens(&server, id, &bobs_key));
+    a.edit(id, "without bob, edited twice");
+    a.sync(&mut server);
+    a2.sync(&mut server);
+    assert_eq!(a2.body(id), "without bob, edited twice");
+    assert!(clean(&a2, id) && pending_rotations(&a2.store, &alice).unwrap().is_empty());
+
+    // Only the keys the server knows are left, so the memo can be shared again.
+    share(&mut server, &mut a, id, &carol, Permission::Read);
+    let of =
+        |user: Uuid| server.keys.keys().filter(|(m, u, _)| *m == id && *u == user).map(|k| k.2).collect::<Vec<_>>();
+    assert_eq!(of(alice.user_id), of(carol.user_id));
+}
+
+#[test]
+fn a_key_lost_in_a_restore_is_rotated_with_nobody_to_remove() {
+    let mut server = Server::new();
+    let (alice, bob) = (user(&mut server, "alice"), user(&mut server, "bob"));
+    let (mut a, mut b) = (Device::new(&alice), Device::new(&bob));
+    a.create("with bob");
+    a.sync(&mut server);
+    b.sync(&mut server);
+    let backup = server.clone();
+    let id = a.store.memo_ids().unwrap()[0];
+    share(&mut server, &mut a, id, &bob, Permission::Write);
+    a.sync(&mut server);
+    b.sync(&mut server);
+    let bobs_key = b.store.access(id).unwrap().unwrap().keys[&1].clone();
+    revoke(&mut server, &mut a, id, &[bob.user_id]);
+    a.edit(id, "without bob");
+    a.sync(&mut server);
+
+    // The backup is from before bob was a member.
+    server = Server { epoch: "epoch-2".into(), ..backup };
+    a.sync(&mut server);
+    assert_eq!(server.memos[&id].version, 1, "nothing is written with the key bob has");
+    assert_eq!(rotate(&mut server, &mut a), vec![(id, Vec::new())]);
+    assert!(clean(&a, id) && !opens(&server, id, &bobs_key));
+}
+
+#[test]
+fn members_wait_until_the_owner_rotated_a_lost_key() {
+    let mut server = Server::new();
+    let (alice, bob, carol) = (user(&mut server, "alice"), user(&mut server, "bob"), user(&mut server, "carol"));
+    let (mut a, mut b, mut c) = (Device::new(&alice), Device::new(&bob), Device::new(&carol));
+    let id = a.create("for all");
+    a.sync(&mut server);
+    share(&mut server, &mut a, id, &bob, Permission::Write);
+    share(&mut server, &mut a, id, &carol, Permission::Write);
+    a.sync(&mut server);
+    b.sync(&mut server);
+    let backup = server.clone();
+    revoke(&mut server, &mut a, id, &[bob.user_id]);
+    a.sync(&mut server);
+    c.sync(&mut server);
+    c.edit(id, "from carol, not for bob");
+
+    server = Server { epoch: "epoch-2".into(), ..backup };
+    let push_error = |d: &Device| memo_detail(&d.store, carol.user_id, id).unwrap().summary.push_error;
+    let events = c.sync(&mut server);
+    assert!(events.contains(&SyncEvent::OlderKey { memo_id: id }), "{events:?}");
+    assert!(!events.contains(&SyncEvent::ServerLostData { memo_id: id }), "nothing is uploaded yet: {events:?}");
+    assert!(rotate(&mut server, &mut c).is_empty(), "only the owner can");
+    assert_eq!((server.memos[&id].version, push_error(&c)), (1, Some(PushError::OlderKey)));
+
+    a.sync(&mut server);
+    assert_eq!(rotate(&mut server, &mut a), vec![(id, vec![bob.user_id])]);
+    c.sync(&mut server);
+    assert!(clean(&c, id) && push_error(&c).is_none());
+    a.sync(&mut server);
+    assert_eq!(a.body(id), "from carol, not for bob");
+}
+
+#[test]
+fn another_device_follows_a_memo_created_again() {
+    let mut server = Server::new();
+    let (alice, bob) = (user(&mut server, "alice"), user(&mut server, "bob"));
+    let (mut a, mut a2, mut b) = (Device::new(&alice), Device::new(&alice), Device::new(&bob));
+    a.sync(&mut server);
+    b.sync(&mut server);
+    let backup = server.clone();
+    let (id, _, bobs_key) = write_after_revoking(&mut server, &mut a, &mut b);
+    a2.sync(&mut server);
+
+    // The backup is from before the memo: one device creates it again, the other follows.
+    server = Server { epoch: "epoch-2".into(), ..backup };
+    a.sync(&mut server);
+    a2.sync(&mut server);
+    a2.edit(id, "from the other device");
+    a2.sync(&mut server);
+    a.sync(&mut server);
+    assert_eq!(a.body(id), "from the other device");
+    assert!(clean(&a, id) && clean(&a2, id) && !opens(&server, id, &bobs_key));
+}
+
+#[test]
+fn two_devices_create_a_memo_again_at_once() {
+    let mut server = Server::new();
+    let (alice, bob) = (user(&mut server, "alice"), user(&mut server, "bob"));
+    let (mut a, mut a2) = (Device::new(&alice), Device::new(&alice));
+    a.sync(&mut server);
+    let backup = server.clone();
+    let id = a.create("with bob");
+    a.sync(&mut server);
+    a2.sync(&mut server);
+    let bobs_key = a2.store.access(id).unwrap().unwrap().keys[&1].clone();
+    share(&mut server, &mut a, id, &bob, Permission::Write);
+    revoke(&mut server, &mut a, id, &[bob.user_id]);
+
+    // The second device does not know the newer key, and the first one is faster.
+    server = Server { epoch: "epoch-2".into(), ..backup };
+    let mut session = SyncSession::start(&mut a2.store, &alice, 1000).unwrap();
+    while session.request().push.is_empty() {
+        let response = server.sync(alice.user_id, session.request());
+        session.handle(&mut a2.store, &alice, response).unwrap();
+    }
+    a.sync(&mut server);
+    let events = a2.finish(&mut server, session);
+    assert!(!events.contains(&SyncEvent::CannotDecrypt { memo_id: id }), "{events:?}");
+    assert_eq!(rotate(&mut server, &mut a2), vec![(id, vec![])]);
+    a2.edit(id, "from the other device");
+    a2.sync(&mut server);
+    a.sync(&mut server);
+    assert_eq!(a.body(id), "from the other device");
+    assert!(clean(&a, id) && clean(&a2, id) && !opens(&server, id, &bobs_key));
+}
+
+#[test]
+fn usernames_no_server_would_register_are_not_pinned() {
+    let mut server = Server::new();
+    let (alice, bob) = (user(&mut server, "alice"), user(&mut server, "bob"));
+    let mut a = Device::new(&alice);
+    let id = a.create("first");
+    a.sync(&mut server);
+    for name in ["bob\u{200b}", "b\u{43e}b", "", "Bob "] {
+        let info = UserInfo { user_id: bob.user_id, username: name.into(), public_key: *bob.keypair.public_key() };
+        assert!(contact_trust(&a.store, alice.user_id, "bob", &info).is_err(), "{name:?}");
+        let refused = prepare_share(&mut a.store, &a.account, id, &info, Permission::Read, 1).unwrap_err();
+        assert_eq!(refused, crate::Error::KeyChanged(bob.user_id));
+    }
 }

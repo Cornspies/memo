@@ -9,6 +9,8 @@ use syntect::{
 };
 
 const MAX_LEN: usize = 64 * 1024;
+/// What one memo may spend on [`highlight`]: enough for 2,000 ordinary lines. Those take 0.4 s, the worst ones 6 s.
+pub const BUDGET: usize = 8_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,7 +55,8 @@ const ALIASES: [(&str, &str); 14] = [
     ("golang", "go"),
 ];
 
-pub fn highlight<'a>(code: &'a str, language: &str) -> Option<Vec<(Option<Token>, &'a str)>> {
+/// `None` if the language is unknown or the code takes too long. Takes its cost from `budget`.
+pub fn highlight<'a>(code: &'a str, language: &str, budget: &mut usize) -> Option<Vec<(Option<Token>, &'a str)>> {
     if code.len() > MAX_LEN {
         return None;
     }
@@ -61,6 +64,7 @@ pub fn highlight<'a>(code: &'a str, language: &str) -> Option<Vec<(Option<Token>
     let language = language.to_ascii_lowercase();
     let name = ALIASES.iter().find(|(alias, _)| *alias == language).map_or(language.as_str(), |(_, to)| to);
     let syntax = syntaxes.find_syntax_by_token(name)?;
+    *budget = budget.checked_sub(code.lines().map(cost).sum())?;
     let rules = rules();
     let mut state = ParseState::new(syntax);
     let mut stack = ScopeStack::new();
@@ -89,6 +93,11 @@ pub fn highlight<'a>(code: &'a str, language: &str) -> Option<Vec<(Option<Token>
         offset += line.len();
     }
     Some(runs.into_iter().map(|(token, start, end)| (token, &code[start..end])).collect())
+}
+
+/// The time for a line grows with the square of its length, until the regex engine gives up.
+fn cost(line: &str) -> usize {
+    500 + line.len().min(1000).pow(2)
 }
 
 fn syntaxes() -> &'static SyntaxSet {
@@ -146,7 +155,7 @@ mod tests {
     use super::*;
 
     fn tokens(code: &str, language: &str) -> Vec<(Option<Token>, String)> {
-        highlight(code, language).unwrap().into_iter().map(|(t, s)| (t, s.to_owned())).collect()
+        highlight(code, language, &mut BUDGET.clone()).unwrap().into_iter().map(|(t, s)| (t, s.to_owned())).collect()
     }
 
     #[test]
@@ -164,9 +173,24 @@ mod tests {
 
     #[test]
     fn aliases_and_unknown_languages() {
-        assert!(highlight("const x = 1", "TypeScript").is_some());
-        assert!(highlight("echo hi", "bash").is_some());
-        assert!(highlight("x", "no-such-language").is_none());
-        assert!(highlight("x", "").is_none());
+        let known = |code, language| highlight(code, language, &mut BUDGET.clone()).is_some();
+        assert!(known("const x = 1", "TypeScript"));
+        assert!(known("echo hi", "bash"));
+        assert!(!known("x", "no-such-language"));
+        assert!(!known("x", ""));
+    }
+
+    #[test]
+    fn stops_when_the_budget_is_spent() {
+        let mut budget = BUDGET;
+        // 1,000 characters without a space are the worst case in many languages.
+        let line = "a".repeat(1000);
+        assert!(highlight(&line, "json", &mut budget).is_some());
+        assert_eq!(budget, BUDGET - 1_000_500);
+        assert!(highlight(&[line.as_str(); 7].join("\n"), "json", &mut budget).is_none());
+        assert_eq!(budget, BUDGET - 1_000_500);
+        // A full block of ordinary code fits.
+        let code = "    let value = map.get(&key).copied().unwrap_or_default();\n".repeat(MAX_LEN / 60);
+        assert!(code.len() > MAX_LEN - 100 && code.lines().map(cost).sum::<usize>() < BUDGET);
     }
 }

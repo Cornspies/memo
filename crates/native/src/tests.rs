@@ -49,10 +49,25 @@ fn calls() {
     assert_eq!(blocks[0]["items"][0]["task"], json!({ "checked": true, "offset": 2 }));
     assert!(ok(json!({ "call": "has_unsynced" })).as_bool().unwrap());
 
-    let request = ok(json!({ "call": "sync_start", "now": 3 }));
-    assert_eq!(request["push"][0]["op"], "memo.put");
+    assert_eq!(send(json!({ "call": "sync_handle" }), Some(b"{}")), Err("no_session".into()));
+    let (more, request) = send(json!({ "call": "sync_start", "now": 3 }), None).unwrap();
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    assert_eq!((more, &request["push"][0]["op"]), (json!(true), &json!("memo.put")));
     assert_eq!(request["push"][0]["id"], id);
+    let handle = |response: Value| send(json!({ "call": "sync_handle" }), Some(response.to_string().as_bytes()));
+    assert_eq!(handle(json!("<html>")), Err("bad_server".into()));
+    let vault = json!({ "type": "vault", "seq": 1, "version": 1, "ciphertext": started["request"]["vault"] });
+    let mut response = json!({
+        "results": [{ "status": "ok", "version": 1 }], "changes": [vault],
+        "cursor": 1, "epoch": "e", "more": true, "reset": false,
+    });
+    let (more, request) = handle(response.clone()).unwrap();
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    assert_eq!((more, &request["cursor"], &request["push"]), (json!(true), &json!(1), &json!([])));
+    (response["results"], response["changes"], response["more"]) = (json!([]), json!([]), json!(false));
+    assert_eq!(handle(response), Ok((json!(false), Vec::new())));
     assert_eq!(ok(json!({ "call": "sync_finish" })), json!([]));
+    assert!(!ok(json!({ "call": "has_unsynced" })).as_bool().unwrap());
 
     let (meta, cleaned) = send(json!({ "call": "clean_image" }), Some(&png())).unwrap();
     assert_eq!((meta["mime"].as_str(), meta["width"].as_u64()), (Some("image/png"), Some(1)));

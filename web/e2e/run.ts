@@ -529,11 +529,13 @@ try {
 
   section("phone width");
   await alice.viewport(390, 780);
-  await sleep(300);
-  check((await alice.eval(`getComputedStyle(document.querySelector(".sidebar")).visibility`)) === "hidden", "menu is hidden");
+  const menu = `getComputedStyle(document.querySelector(".sidebar")).visibility`;
+  await alice.until(`${menu} === "hidden"`, "the menu to hide");
+  check(true, "menu is hidden");
   await alice.click("button.menu");
+  await alice.until(`${menu} === "visible"`, "the menu to open");
+  check(true, "menu opens");
   await sleep(400);
-  check((await alice.eval(`getComputedStyle(document.querySelector(".sidebar")).visibility`)) === "visible", "menu opens");
   await shot(alice, "06-phone-menu");
 
   section("console");

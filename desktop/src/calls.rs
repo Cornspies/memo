@@ -78,10 +78,14 @@ impl Ctx {
                 Err(e) => keyring_error = Some(e.to_string()),
             }
         }
+        // For each read and write, not the whole request: a large image may take minutes on a slow line.
+        let timeout = Some(Duration::from_secs(60));
         let agent: Agent = Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(60)))
+            .timeout_connect(timeout)
+            .timeout_per_read(timeout)
+            .timeout_per_write(timeout)
             .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
             .build()
             .into();

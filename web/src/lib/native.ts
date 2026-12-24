@@ -166,7 +166,7 @@ export function nativeBackend(transport: Transport): Backend {
     method: string,
     path: string,
     body?: unknown,
-    options: { server?: string; auth?: boolean } = {},
+    options: { server?: string; auth?: boolean; type?: string } = {},
   ): Promise<Uint8Array> {
     const raw = body instanceof Uint8Array;
     const request = {
@@ -174,7 +174,7 @@ export function nativeBackend(transport: Transport): Backend {
       path,
       server: options.server ?? null,
       auth: options.auth !== false,
-      type: body === undefined ? null : raw ? "application/octet-stream" : "application/json",
+      type: body === undefined ? null : (options.type ?? (raw ? "application/octet-stream" : "application/json")),
     };
     const data = body === undefined ? undefined : raw ? body : encoder.encode(JSON.stringify(body));
     const out = await ipc("http", frame(request, data));
@@ -373,15 +373,22 @@ export function nativeBackend(transport: Transport): Backend {
   }
 
   async function syncOnce(): Promise<SyncEvent[]> {
-    let body: unknown = await coreValue("sync_start", { now: now() });
+    let body = (await core("sync_start", { now: now() })).data;
     let events: SyncEvent[];
     try {
       while (body !== null) {
-        const response = await json("POST", "/sync", body);
-        body = await coreValue("sync_handle", { response });
+        const response = await http("POST", "/sync", body, { type: "application/json" });
+        body = (await core("sync_handle", {}, response)).data;
       }
     } finally {
       events = await coreValue<SyncEvent[]>("sync_finish");
+    }
+    // Keys a restored server lost. If one fails, the memo says so and the next sync tries again.
+    for (const { memo_id, request } of await coreValue<{ memo_id: string; request: object }[]>("pending_rotations")) {
+      await json("POST", `/memos/${memo_id}/revoke`, request).then(
+        () => (again = true),
+        () => {},
+      );
     }
     const uploads = await coreValue<{ memo_id: string; attachment_id: string; kind: AttachmentKind }[]>(
       "pending_uploads",
@@ -635,7 +642,7 @@ export function nativeBackend(transport: Transport): Backend {
 
     lookupUser: async (username) => {
       const user = await json<UserInfo>("GET", `/users/lookup?username=${encodeURIComponent(username.trim())}`);
-      const trust = await coreValue<{ trust: Trust; fingerprint: string }>("contact_trust", { user });
+      const trust = await coreValue<{ trust: Trust; fingerprint: string }>("contact_trust", { username, user });
       return { ...user, ...trust };
     },
     share,

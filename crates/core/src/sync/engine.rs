@@ -1,6 +1,6 @@
 //! Client sync session state machine (`docs/sync.md#client-sync-round`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use uuid::Uuid;
@@ -44,6 +44,7 @@ pub enum SyncEvent {
     DeleteRejected { memo_id: Uuid },
     PushRejected { memo_id: Uuid, reason: PushError },
     Rollback { memo_id: Uuid, version: u64, highest_seen: u64 },
+    OlderKey { memo_id: Uuid },
     ServerLostData { memo_id: Uuid },
     CannotDecrypt { memo_id: Uuid },
     NewerFormat { memo_id: Uuid },
@@ -122,7 +123,7 @@ impl SyncSession {
             }
             for id in store.undecoded_memo_ids()? {
                 if let Some(memo) = store.memo(id)? {
-                    session.decode(store, memo)?;
+                    session.decode(store, account, memo)?;
                 }
             }
             session.next_round(store, account)
@@ -206,7 +207,8 @@ impl SyncSession {
         let meta = transaction(store, |store| {
             let old = store.meta()?;
             let server_restored = old.server_restored || old.epoch.as_ref().is_some_and(|e| *e != epoch);
-            let meta = SyncMeta { cursor: 0, epoch: Some(epoch), resetting: true, server_restored };
+            let lost_keys = BTreeSet::new();
+            let meta = SyncMeta { cursor: 0, epoch: Some(epoch), resetting: true, server_restored, lost_keys };
             store.set_meta(&meta)?;
             Ok(meta)
         })?;
@@ -257,7 +259,7 @@ impl SyncSession {
             let blocked = match memo.push_error {
                 Some(PushError::Forbidden | PushError::Invalid) => true,
                 Some(PushError::QuotaExceeded) => self.round > 1,
-                None => false,
+                Some(PushError::OlderKey) | None => false,
             };
             if blocked || memo.conflict.is_some() || memo.undecoded.is_some() {
                 continue;
@@ -274,6 +276,10 @@ impl SyncSession {
             let Some(local) = memo.local.clone() else { continue };
             let Some(access) = store.access(id)?.filter(|a| a.permission == Permission::Write) else { continue };
             let Some(key) = access.keys.get(&memo.key_version) else { continue };
+            // Wait until the owner has rotated the key again.
+            if access.outdated(memo.key_version) {
+                continue;
+            }
             let version = memo.server_version + 1;
             let ctx = MemoContext { memo_id: id, version, key_version: memo.key_version };
             let ciphertext = seal_memo(key, &ctx, &local)?;
@@ -448,7 +454,10 @@ impl SyncSession {
             memo.owner_id = owner;
         }
         if !resetting {
-            if change.version < memo.highest_seen_version {
+            // Keys only move on, too: someone who was removed may have written this version.
+            let rolled_back = change.version < memo.highest_seen_version
+                || (change.version > memo.highest_seen_version && change.key_version < memo.key_version);
+            if rolled_back {
                 let highest_seen = memo.highest_seen_version;
                 self.report.push(SyncEvent::Rollback { memo_id: memo.id, version: change.version, highest_seen });
                 return Ok(());
@@ -469,22 +478,25 @@ impl SyncSession {
             reason: UndecodedReason::MissingKey,
             view: None,
         });
-        self.decode(store, memo)
+        self.decode(store, account, memo)
     }
 
     /// Attempts decryption of `memo.undecoded` and integrates it on success.
-    fn decode<S: Store>(&mut self, store: &mut S, mut memo: MemoRecord) -> Result<()> {
+    fn decode<S: Store>(&mut self, store: &mut S, account: &UnlockedAccount, mut memo: MemoRecord) -> Result<()> {
         let Some(undecoded) = memo.undecoded.take() else { return Ok(()) };
         let previous = undecoded.reason;
-        let key = store.access(memo.id)?.and_then(|a| a.keys.get(&undecoded.key_version).cloned());
+        let access = store.access(memo.id)?;
+        let key = access.as_ref().and_then(|a| a.keys.get(&undecoded.key_version));
         let (reason, view) = match key {
             None => (UndecodedReason::MissingKey, None),
             Some(key) => {
                 let ctx =
                     MemoContext { memo_id: memo.id, version: undecoded.version, key_version: undecoded.key_version };
-                match open_memo(&key, &ctx, &undecoded.ciphertext) {
+                match open_memo(key, &ctx, &undecoded.ciphertext) {
                     Ok(payload) if payload.is_editable() => {
-                        return self.integrate(store, memo, undecoded.version, undecoded.key_version, payload);
+                        let (version, key_version) = (undecoded.version, undecoded.key_version);
+                        let waits = access.is_some_and(|a| a.owner_id != account.user_id && a.outdated(key_version));
+                        return self.integrate(store, memo, version, key_version, payload, waits);
                     }
                     Ok(payload) => (UndecodedReason::NewerFormat, Some(payload)),
                     Err(Error::UnsupportedPayloadVersion(_)) => (UndecodedReason::NewerFormat, None),
@@ -510,6 +522,7 @@ impl SyncSession {
         version: u64,
         key_version: u32,
         theirs: MemoPayload,
+        waits_for_key: bool,
     ) -> Result<()> {
         let resetting = self.seen.is_some();
         let in_flight = memo.in_flight.take_if(|f| f.version <= version);
@@ -527,7 +540,9 @@ impl SyncSession {
             let ours = memo.current().cloned().expect("base is set");
             if version < memo.server_version {
                 // Server lost data: keep local content to re-push.
-                self.report.push(SyncEvent::ServerLostData { memo_id: memo.id });
+                if !waits_for_key {
+                    self.report.push(SyncEvent::ServerLostData { memo_id: memo.id });
+                }
                 memo.local = (ours != theirs).then_some(ours);
                 self.again |= memo.local.is_some();
             } else if memo.base.as_ref() != Some(&theirs) {
@@ -570,6 +585,7 @@ impl SyncSession {
 
     fn apply_access<S: Store>(&mut self, store: &mut S, account: &UnlockedAccount, change: AccessChange) -> Result<()> {
         let memo_id = change.memo_id;
+        let resetting = self.seen.is_some();
         if let Some(seen) = &mut self.seen {
             seen.memos.insert(memo_id);
         }
@@ -588,6 +604,7 @@ impl SyncSession {
             permission,
             members: Vec::new(),
             keys: Default::default(),
+            lost_key: None,
         });
 
         // TOFU-pin unlisted members; owner's pinned key verifies wrapped keys.
@@ -610,6 +627,11 @@ impl SyncSession {
             Some(key) => Some(key),
             None => ops::pinned_key(store, access.owner_id)?,
         };
+        let newest = access.newest_key().map(|(version, key)| (version, key.clone()));
+        // A restored server may have lost versions, or have other keys under the same ones: also if
+        // another device was faster to create the memo again.
+        let restored = resetting || store.memo(memo_id)?.is_some_and(|m| m.server_version == 0);
+        let held = if restored { std::mem::take(&mut access.keys) } else { BTreeMap::new() };
         for wrapped in change.keys {
             if access.keys.contains_key(&wrapped.key_version) {
                 continue;
@@ -625,8 +647,25 @@ impl SyncSession {
                 Some(Ok(key)) => {
                     access.keys.insert(wrapped.key_version, key);
                 }
-                _ => self.report.push(SyncEvent::KeyRejected { memo_id, owner_id: access.owner_id }),
+                _ => {
+                    self.report.push(SyncEvent::KeyRejected { memo_id, owner_id: access.owner_id });
+                    if let Some(key) = held.get(&wrapped.key_version) {
+                        access.keys.insert(wrapped.key_version, key.clone());
+                    }
+                }
             }
+        }
+        // A memo created again after a restore has its newest key under version 1: nothing is lost.
+        access.lost_key = newest.filter(|(version, key)| {
+            access.keys.keys().next_back() <= Some(version) && !access.keys.values().any(|k| k == key)
+        });
+        if restored && access.lost_key.is_some() {
+            if access.owner_id != account.user_id {
+                self.report.push(SyncEvent::OlderKey { memo_id });
+            }
+            let mut meta = store.meta()?;
+            meta.lost_keys.insert(memo_id);
+            store.set_meta(&meta)?;
         }
         access.permission = permission;
         access.members = change.members;
@@ -643,13 +682,13 @@ impl SyncSession {
                 store.put_memo(&memo)?;
             }
             if memo.undecoded.is_some() {
-                self.decode(store, memo)?;
+                self.decode(store, account, memo)?;
             }
         }
         Ok(())
     }
 
-    /// Returns the trusted key for `user_id`, or `None` if `username` is pinned under another id.
+    /// Returns the trusted key for `user_id`, or `None` if `username` is refused.
     fn check_pin<S: Store>(
         &mut self,
         store: &mut S,
@@ -667,7 +706,7 @@ impl SyncSession {
                 self.report.push(SyncEvent::KeyChanged { user_id });
                 Some(pinned)
             }
-            PinCheck::NameTaken => {
+            PinCheck::NameRefused => {
                 self.report.push(SyncEvent::KeyChanged { user_id });
                 None
             }
@@ -752,7 +791,7 @@ impl SyncSession {
     fn recreate<S: Store>(&mut self, store: &mut S, account: &UnlockedAccount, mut memo: MemoRecord) -> Result<bool> {
         let Some(mut access) = store.access(memo.id)? else { return Ok(false) };
         let (Some(content), Some(key)) =
-            (memo.current().filter(|p| p.is_editable()).cloned(), access.keys.values().next_back().cloned())
+            (memo.current().filter(|p| p.is_editable()).cloned(), access.newest_key().map(|(_, key)| key.clone()))
         else {
             return Ok(false);
         };
@@ -770,14 +809,15 @@ impl SyncSession {
             ..memo
         };
         access.keys = [(1, key)].into();
+        access.lost_key = None;
         access.members.retain(|m| m.user_id == account.user_id);
         access.permission = Permission::Write;
         for mut attachment in store.attachments_of(memo.id)? {
             attachment.on_server = false;
             attachment.uploaded = false;
             attachment.thumb_uploaded = false;
-            attachment.upload_original = store.blob(attachment.id, AttachmentKind::Original)?.is_some();
-            attachment.upload_thumbnail = store.blob(attachment.id, AttachmentKind::Thumbnail)?.is_some();
+            attachment.upload_original = store.has_blob(attachment.id, AttachmentKind::Original)?;
+            attachment.upload_thumbnail = store.has_blob(attachment.id, AttachmentKind::Thumbnail)?;
             store.put_attachment(&attachment)?;
         }
         store.put_access(&access)?;

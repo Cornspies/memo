@@ -193,10 +193,12 @@ impl Entry {
     }
 }
 
-/// Cached read models invalidated whenever [`Store::generation`] changes.
+/// Cached read models, updated for the memos in [`Store::changes`].
 #[derive(Default)]
 pub struct Views {
-    cached: Option<(u64, Vec<Entry>)>,
+    /// The generation `entries` is from.
+    generation: Option<u64>,
+    entries: BTreeMap<Uuid, Entry>,
 }
 
 impl Views {
@@ -204,23 +206,31 @@ impl Views {
         Self::default()
     }
 
-    fn entries<S: Store>(&mut self, store: &S) -> Result<&[Entry]> {
-        let generation = store.generation();
-        if self.cached.as_ref().is_none_or(|(cached, _)| *cached != generation) {
-            let mut entries = Vec::new();
-            for id in store.memo_ids()? {
-                if let Some(memo) = store.memo(id)?.filter(|m| !m.pending_delete) {
-                    entries.push(Entry {
+    fn entries<S: Store>(&mut self, store: &S) -> Result<impl Iterator<Item = &Entry>> {
+        let changes = store.changes();
+        let changed: Vec<Uuid> = match self.generation.take().and_then(|g| changes.since(g)) {
+            Some(changed) => changed.collect(),
+            None => {
+                self.entries.clear();
+                store.memo_ids()?
+            }
+        };
+        for id in changed {
+            match store.memo(id)?.filter(|m| !m.pending_delete) {
+                Some(memo) => {
+                    let entry = Entry {
                         summary: summarize(store, &memo)?,
                         body: shown(&memo).map(|p| p.body.clone()).unwrap_or_default(),
                         contents: OnceCell::new(),
                         links: OnceCell::new(),
-                    });
+                    };
+                    self.entries.insert(id, entry);
                 }
+                None => drop(self.entries.remove(&id)),
             }
-            self.cached = Some((generation, entries));
         }
-        Ok(self.cached.as_ref().map_or(&[], |(_, entries)| entries))
+        self.generation = Some(changes.generation());
+        Ok(self.entries.values())
     }
 
     pub fn memo_list<S: Store>(&mut self, store: &S, filter: &MemoFilter) -> Result<Vec<MemoSummary>> {
@@ -253,7 +263,7 @@ impl Views {
 
     pub fn activity<S: Store>(&mut self, store: &S) -> Result<Vec<i64>> {
         let mut times: Vec<i64> =
-            self.entries(store)?.iter().filter(|e| !e.summary.archived).map(|e| e.summary.created_at).collect();
+            self.entries(store)?.filter(|e| !e.summary.archived).map(|e| e.summary.created_at).collect();
         times.sort_unstable();
         Ok(times)
     }
@@ -283,7 +293,7 @@ impl Views {
 
     pub fn tag_counts<S: Store>(&mut self, store: &S) -> Result<Vec<TagCount>> {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for entry in self.entries(store)?.iter().filter(|e| !e.summary.archived) {
+        for entry in self.entries(store)?.filter(|e| !e.summary.archived) {
             for tag in &entry.summary.tags {
                 *counts.entry(tag).or_default() += 1;
             }
@@ -325,7 +335,7 @@ impl Views {
                 continue;
             }
             let record = store.attachment(attachment.id)?;
-            let cached = |kind| store.blob(attachment.id, kind).map(|b| b.is_some());
+            let cached = |kind| store.has_blob(attachment.id, kind);
             attachments.push(AttachmentView {
                 id: attachment.id,
                 mime: attachment.mime.clone(),
@@ -340,7 +350,6 @@ impl Views {
         }
         let mut linked_from: Vec<MemoLink> = self
             .entries(store)?
-            .iter()
             .filter(|e| e.summary.id != id && e.links().contains(&id))
             .map(|e| MemoLink { id: e.summary.id, title: e.summary.title.clone() })
             .collect();
@@ -400,7 +409,11 @@ pub fn memo_detail<S: Store>(store: &S, user_id: Uuid, id: Uuid) -> Result<MemoD
     Views::new().memo_detail(store, user_id, id)
 }
 
-pub fn contact_trust<S: Store>(store: &S, user_id: Uuid, user: &UserInfo) -> Result<(Trust, String)> {
+/// Trust in the `user` the server returned for a lookup of `username`.
+pub fn contact_trust<S: Store>(store: &S, user_id: Uuid, username: &str, user: &UserInfo) -> Result<(Trust, String)> {
+    if user.username != username.trim().to_lowercase() {
+        return Err(Error::NotFound);
+    }
     let vault = store.vault()?;
     let vault = vault.as_ref().map(|v| v.current());
     let (trust, key) = trust(vault, user_id, user.user_id, &user.username, user.public_key);
@@ -422,7 +435,9 @@ fn trust(
         Some(c) if c.verified => (Trust::Verified, c.public_key),
         Some(c) => (Trust::Pinned, c.public_key),
         // A pinned name under another user id is not the account that was pinned.
-        None if vault.is_some_and(|v| ops::name_taken(v, user_id, username)) => (Trust::Changed, presented),
+        None if ops::name_refused(vault.unwrap_or(&VaultPayload::default()), user_id, username) => {
+            (Trust::Changed, presented)
+        }
         None => (Trust::NotPinned, presented),
     }
 }
@@ -446,6 +461,7 @@ fn summarize<S: Store>(store: &S, memo: &MemoRecord) -> Result<MemoSummary> {
     let writable = access.as_ref().is_some_and(|a| a.permission == Permission::Write)
         && memo.push_error != Some(PushError::Forbidden)
         && memo.undecoded.as_ref().is_none_or(|u| u.reason != UndecodedReason::NewerFormat);
+    let outdated = memo.local.is_some() && access.as_ref().is_some_and(|a| a.outdated(memo.key_version));
     Ok(MemoSummary {
         id: memo.id,
         // The access record's owner is the one the wrapped keys verify.
@@ -465,7 +481,7 @@ fn summarize<S: Store>(store: &S, memo: &MemoRecord) -> Result<MemoSummary> {
         dirty: memo.is_dirty(),
         conflict: memo.conflict.is_some(),
         undecoded: memo.undecoded.as_ref().map(|u| u.reason),
-        push_error: memo.push_error,
+        push_error: memo.push_error.or(outdated.then_some(PushError::OlderKey)),
         images: payload.map_or(0, |p| p.attachments.len()),
     })
 }

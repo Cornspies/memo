@@ -106,7 +106,7 @@
     }
   }
 
-  const kinds = { web: "Browser", desktop: "Desktop", android: "Android" };
+  const kinds = { web: "Browser", desktop: "Desktop", android: "Android", ios: "iOS" };
 </script>
 
 <div class="settings">

@@ -1,6 +1,6 @@
 //! Local sync state types and [`Store`] trait (`docs/sync.md#client-local-state`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -21,6 +21,9 @@ pub struct SyncMeta {
     pub resetting: bool,
     /// Resync triggered by an epoch change (server restored from backup).
     pub server_restored: bool,
+    /// Memos that got an [`AccessRecord::lost_key`].
+    #[serde(default)]
+    pub lost_keys: BTreeSet<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +89,8 @@ pub enum PushError {
     Forbidden,
     Invalid,
     QuotaExceeded,
+    /// See [`AccessRecord::outdated`]. Views derive it; it is never stored.
+    OlderKey,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +121,24 @@ pub struct AccessRecord {
     pub permission: Permission,
     pub members: Vec<Member>,
     pub keys: BTreeMap<u32, MemoKey>,
+    /// The newest key and its version, if the server went back to older ones (`docs/sync.md#reset`).
+    /// Set until the owner rotates the key again.
+    #[serde(default)]
+    pub lost_key: Option<(u32, MemoKey)>,
+}
+
+impl AccessRecord {
+    /// The newest key this device has seen, and its version.
+    pub(crate) fn newest_key(&self) -> Option<(u32, &MemoKey)> {
+        let lost = self.lost_key.as_ref().map(|(version, key)| (*version, key));
+        lost.or_else(|| self.keys.last_key_value().map(|(version, key)| (*version, key)))
+    }
+
+    /// Whether the key of `key_version` was replaced: someone removed since may know it, so nothing
+    /// new is sealed with it.
+    pub(crate) fn outdated(&self, key_version: u32) -> bool {
+        self.newest_key().map(|(_, key)| key) != self.keys.get(&key_version)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,14 +184,44 @@ impl VaultRecord {
     }
 }
 
+/// Which memos changed when (their memo, access or state records), for [`Views`](super::Views).
+#[derive(Clone, Debug, Default)]
+pub struct Changes {
+    generation: u64,
+    all: u64,
+    memos: BTreeMap<Uuid, u64>,
+}
+
+impl Changes {
+    pub fn touch(&mut self, memo_id: Uuid) {
+        self.generation += 1;
+        self.memos.insert(memo_id, self.generation);
+    }
+
+    /// Anything may have changed (a rollback).
+    pub fn touch_all(&mut self) {
+        self.generation += 1;
+        self.all = self.generation;
+        self.memos.clear();
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The memos changed after `generation`, or `None` if all may have.
+    pub(crate) fn since(&self, generation: u64) -> Option<impl Iterator<Item = Uuid>> {
+        (generation >= self.all).then(|| self.memos.iter().filter(move |(_, g)| **g > generation).map(|(id, _)| *id))
+    }
+}
+
 /// Local store interface; reads inside a transaction must observe uncommitted writes.
 pub trait Store {
     fn begin(&mut self) -> Result<()>;
     fn commit(&mut self) -> Result<()>;
     fn rollback(&mut self);
 
-    /// Monotonic counter bumped on memo, access, or state mutations for [`Views`](super::Views) invalidation.
-    fn generation(&self) -> u64;
+    fn changes(&self) -> &Changes;
 
     fn meta(&self) -> Result<SyncMeta>;
     fn set_meta(&mut self, meta: &SyncMeta) -> Result<()>;
@@ -196,6 +249,7 @@ pub trait Store {
     fn put_vault(&mut self, vault: &VaultRecord) -> Result<()>;
 
     fn blob(&self, id: Uuid, kind: AttachmentKind) -> Result<Option<Vec<u8>>>;
+    fn has_blob(&self, id: Uuid, kind: AttachmentKind) -> Result<bool>;
     fn put_blob(&mut self, id: Uuid, kind: AttachmentKind, envelope: &[u8]) -> Result<()>;
 
     fn dirty_memo_ids(&self) -> Result<Vec<Uuid>> {

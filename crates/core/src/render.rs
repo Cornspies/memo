@@ -23,6 +23,10 @@ pub use highlight::Token;
 
 const SAFE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 const OPTIONS: Options = Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH).union(Options::ENABLE_TASKLISTS);
+/// Quotes and lists nested deeper lose their frame and keep their text, so the result stays safe to recurse into.
+const MAX_DEPTH: usize = 32;
+/// About 0.2 s. See [`too_deep`].
+const MAX_STEPS: usize = 100_000_000;
 
 /// Maps UTF-8 byte indices in a Markdown document to UTF-16 code unit indices (for JS/Kotlin editors).
 pub(crate) struct Utf16Map {
@@ -47,6 +51,11 @@ impl Utf16Map {
         self.offsets[byte_idx.min(self.offsets.len() - 1)]
     }
 
+    /// The byte index of a UTF-16 offset.
+    pub(crate) fn byte(&self, offset: usize) -> usize {
+        self.offsets.partition_point(|&at| at < offset)
+    }
+
     pub(crate) fn range(&self, range: &Range<usize>) -> (usize, usize) {
         (self.at(range.start), self.at(range.end))
     }
@@ -55,6 +64,26 @@ impl Utf16Map {
         let end = range.start + body[range.start..range.end].trim_end_matches(['\n', '\r']).len();
         (self.at(range.start), self.at(end))
     }
+}
+
+/// Whether parsing would take too long: the parser goes through all open quotes and lists for each line.
+/// The longest run of characters that can open or continue them limits how many there are.
+fn too_deep(body: &str) -> bool {
+    let opens =
+        |c: char| c.is_ascii_whitespace() || c.is_ascii_digit() || matches!(c, '>' | '-' | '+' | '*' | '.' | ')');
+    let (mut lines, mut depth) = (0, 0);
+    for line in body.split(['\n', '\r']) {
+        lines += 1;
+        depth = depth.max(line.len() - line.trim_start_matches(opens).len());
+    }
+    depth.saturating_mul(lines) > MAX_STEPS
+}
+
+/// The source text of `range` as one block, for what takes too long to show otherwise.
+fn plain(body: &str, range: Range<usize>, utf16: &Utf16Map) -> CodeBuf {
+    let mut buf = CodeBuf::new(None, true, utf16.range(&range));
+    push_code_chunk(&mut buf.text, &mut buf.lines, &mut buf.at_line_start, &body[range.clone()], &range, utf16);
+    buf
 }
 
 /// Strips CommonMark backtick delimiters and optional padding spaces from an inline code span range.
@@ -109,13 +138,24 @@ struct CodeBuf {
     to: usize,
 }
 
+impl CodeBuf {
+    fn new(language: Option<String>, html_block: bool, (from, to): (usize, usize)) -> Self {
+        Self { language, html_block, text: String::new(), lines: Vec::new(), at_line_start: true, from, to }
+    }
+}
+
 pub fn to_html(body: &str) -> String {
     let utf16 = Utf16Map::new(body);
+    let mut budget = highlight::BUDGET;
+    if too_deep(body) {
+        return code_html(&plain(body, 0..body.len(), &utf16), &mut budget);
+    }
     let mut events: Vec<Event> = Vec::new();
     let mut links: Vec<bool> = Vec::new();
     let mut image: Option<(CowStr, String, usize, usize)> = None;
     let mut boundary = true;
     let mut code: Option<CodeBuf> = None;
+    let mut depth = 0;
     for (event, range) in Parser::new_ext(body, OPTIONS).into_offset_iter() {
         if let Some(buf) = &mut code {
             match event {
@@ -124,7 +164,7 @@ pub fn to_html(body: &str) -> String {
                 }
                 Event::End(TagEnd::CodeBlock | TagEnd::HtmlBlock) => {
                     let buf = code.take().expect("inside a code block");
-                    events.push(Event::Html(code_html(&buf).into()));
+                    events.push(Event::Html(code_html(&buf, &mut budget).into()));
                 }
                 _ => {}
             }
@@ -172,7 +212,6 @@ pub fn to_html(body: &str) -> String {
                 }
             }
             Event::Start(Tag::CodeBlock(kind)) => {
-                let (from, to) = utf16.block_range(body, &range);
                 let language = match kind {
                     CodeBlockKind::Fenced(ref info) => {
                         let lang = language(info);
@@ -180,27 +219,10 @@ pub fn to_html(body: &str) -> String {
                     }
                     CodeBlockKind::Indented => None,
                 };
-                code = Some(CodeBuf {
-                    language,
-                    html_block: false,
-                    text: String::new(),
-                    lines: Vec::new(),
-                    at_line_start: true,
-                    from,
-                    to,
-                });
+                code = Some(CodeBuf::new(language, false, utf16.block_range(body, &range)));
             }
             Event::Start(Tag::HtmlBlock) => {
-                let (from, to) = utf16.block_range(body, &range);
-                code = Some(CodeBuf {
-                    language: None,
-                    html_block: true,
-                    text: String::new(),
-                    lines: Vec::new(),
-                    at_line_start: true,
-                    from,
-                    to,
-                });
+                code = Some(CodeBuf::new(None, true, utf16.block_range(body, &range)));
             }
             Event::Html(text) | Event::InlineHtml(text) => {
                 if in_safe_link {
@@ -267,12 +289,35 @@ pub fn to_html(body: &str) -> String {
                 let n = heading_num(level);
                 events.push(Event::Html(format!("</h{n}>\n").into()));
             }
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_)) if depth >= MAX_DEPTH => {
+                boundary = true;
+                depth += 1;
+            }
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_)) if depth > MAX_DEPTH => depth -= 1,
+            Event::Start(Tag::Item) if depth > MAX_DEPTH => boundary = true,
+            Event::End(TagEnd::Item) if depth > MAX_DEPTH => {
+                if !matches!(events.last(), Some(Event::HardBreak)) {
+                    events.push(Event::HardBreak);
+                }
+            }
+            Event::Start(Tag::List(_)) => {
+                depth += 1;
+                events.push(event);
+            }
+            Event::End(TagEnd::List(_)) => {
+                depth -= 1;
+                events.push(event);
+            }
             Event::Start(Tag::BlockQuote(_)) => {
                 boundary = true;
+                depth += 1;
                 let (from, to) = utf16.block_range(body, &range);
                 events.push(Event::Html(format!(r#"<blockquote data-r="{from}:{to}">"#).into()));
             }
-            Event::End(TagEnd::BlockQuote(_)) => events.push(Event::Html("</blockquote>\n".into())),
+            Event::End(TagEnd::BlockQuote(_)) => {
+                depth -= 1;
+                events.push(Event::Html("</blockquote>\n".into()));
+            }
             Event::Start(Tag::Item) => {
                 boundary = true;
                 let (from, to) = utf16.block_range(body, &range);
@@ -356,7 +401,7 @@ fn memo_link(url: &str) -> Option<Uuid> {
     url.strip_prefix(MEMO_SCHEME).and_then(|id| Uuid::try_parse(id).ok())
 }
 
-fn code_html(buf: &CodeBuf) -> String {
+fn code_html(buf: &CodeBuf, budget: &mut usize) -> String {
     let lines: String = buf.lines.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
     if buf.html_block {
         return format!(
@@ -371,7 +416,7 @@ fn code_html(buf: &CodeBuf) -> String {
         out.push_str(&format!(r#" class="language-{}""#, escape(language)));
     }
     out.push('>');
-    match buf.language.as_deref().and_then(|lang| highlight::highlight(&buf.text, lang)) {
+    match buf.language.as_deref().and_then(|lang| highlight::highlight(&buf.text, lang, budget)) {
         Some(runs) => {
             for (token, text) in runs {
                 match token {
@@ -510,6 +555,28 @@ mod tests {
         assert!(toggled.starts_with("- [x] milk"));
         assert_eq!(toggle_task(&toggled, second).unwrap().matches("[ ]").count(), 1);
         assert_eq!(toggle_task(body, 0), None);
+    }
+
+    #[test]
+    fn deep_nesting_is_flattened() {
+        let html = to_html(&format!("{}deep\n\nafter", ">".repeat(5_000)));
+        assert_eq!(html.matches("<blockquote").count(), MAX_DEPTH);
+        assert_eq!(html.matches("</blockquote>").count(), MAX_DEPTH);
+        assert!(html.contains(">deep</span>") && html.contains(">after</span>"), "{html}");
+
+        let html = to_html(&format!("{}one\n{}2. two\n\nafter", "1. ".repeat(40), "   ".repeat(39)));
+        for tag in ["<ol>", "</ol>", "<li", "</li>"] {
+            assert_eq!(html.matches(tag).count(), MAX_DEPTH, "{tag} in {html}");
+        }
+        assert!(html.contains(">one</span><br />\n<span"), "{html}");
+        assert!(html.contains(">two</span><br />\n</li>"), "{html}");
+    }
+
+    #[test]
+    fn text_that_takes_too_long_to_parse_is_shown_as_it_is() {
+        let html = to_html(&("> ".repeat(100_000) + &"<b>\n=\n".repeat(50_000)));
+        assert!(html.starts_with(r#"<pre class="html" data-r="0:500000" data-lines="0,200004,200006,"#));
+        assert!(html.ends_with("&lt;b&gt;\n=\n</pre>"), "{}", &html[html.len() - 100..]);
     }
 
     #[test]

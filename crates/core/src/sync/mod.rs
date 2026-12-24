@@ -19,10 +19,10 @@ pub use local::{
     save_filter, set_memo_state, toggle_task, verify_contact,
 };
 pub use memory::MemoryStore;
-pub use sharing::{PreparedRevoke, apply_revoke, prepare_revoke, prepare_share};
+pub use sharing::{PreparedRevoke, Rotation, apply_revoke, pending_rotations, prepare_revoke, prepare_share};
 pub use store::{
-    AccessRecord, AttachmentRecord, Conflict, InFlight, MemoRecord, PushError, StateRecord, Store, SyncMeta, Undecoded,
-    UndecodedReason, VaultRecord,
+    AccessRecord, AttachmentRecord, Changes, Conflict, InFlight, MemoRecord, PushError, StateRecord, Store, SyncMeta,
+    Undecoded, UndecodedReason, VaultRecord,
 };
 pub use view::{
     AttachmentView, ConflictView, Has, MemberView, MemoDetail, MemoFilter, MemoLink, MemoSummary, SavedFilter, Stats,

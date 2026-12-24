@@ -8,7 +8,7 @@ use super::store::{AccessRecord, AttachmentRecord, MemoRecord, Store, VaultRecor
 use crate::{
     Error, Result,
     account::UnlockedAccount,
-    api::{Member, Permission},
+    api::{Member, Permission, is_username},
     content::{open_attachment, seal_attachment},
     envelope::AttachmentKind,
     keys::{AttachmentKey, MemoKey, PublicKey},
@@ -117,6 +117,7 @@ pub(crate) fn insert_new_memo<S: Store + ?Sized>(
             permission: Permission::Write,
         }],
         keys: BTreeMap::from([(1, key)]),
+        lost_key: None,
     })
 }
 
@@ -186,7 +187,8 @@ pub(crate) enum PinCheck {
     Matches,
     Pinned,
     Changed(PublicKey),
-    NameTaken,
+    /// See [`name_refused`].
+    NameRefused,
     Unavailable,
 }
 
@@ -207,7 +209,7 @@ pub(crate) fn check_pin<S: Store + ?Sized>(
     match vault.current().contacts.get(&user_id) {
         Some(contact) if contact.public_key == presented => Ok(PinCheck::Matches),
         Some(contact) => Ok(PinCheck::Changed(contact.public_key)),
-        None if name_taken(vault.current(), user_id, username) => Ok(PinCheck::NameTaken),
+        None if name_refused(vault.current(), user_id, username) => Ok(PinCheck::NameRefused),
         None if vault.newer_format => Ok(PinCheck::Unavailable),
         None => {
             let mut local = vault.current().clone();
@@ -221,9 +223,10 @@ pub(crate) fn check_pin<S: Store + ?Sized>(
     }
 }
 
-pub(crate) fn name_taken(vault: &VaultPayload, user_id: Uuid, username: &str) -> bool {
-    let name = username.trim();
-    !name.is_empty() && vault.contacts.iter().any(|(id, c)| *id != user_id && c.username.eq_ignore_ascii_case(name))
+/// Whether the name is pinned under another id, or is none a server registers: it may look like a pinned one.
+pub(crate) fn name_refused(vault: &VaultPayload, user_id: Uuid, username: &str) -> bool {
+    !is_username(username)
+        || vault.contacts.iter().any(|(id, c)| *id != user_id && c.username.eq_ignore_ascii_case(username))
 }
 
 pub(crate) fn pinned_key<S: Store + ?Sized>(store: &S, user_id: Uuid) -> Result<Option<PublicKey>> {
