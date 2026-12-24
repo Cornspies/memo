@@ -12,7 +12,7 @@ Offline-first Android client using Compose Multiplatform for the UI and `memo-co
 ## Toolchain
 
 - JDK 17 or newer, Android SDK with platform 37.2 (`ANDROID_HOME`, default `~/Android/Sdk`).
-- NDK **27.3.13750724** (r27d), matching `build-rust.sh` and `app/build.gradle.kts`.
+- NDK **30.0.16248370** (r30), matching `build-rust.sh` and `app/build.gradle.kts`.
 - Rust targets: `rustup target add aarch64-linux-android x86_64-linux-android`.
 
 Gradle uses the wrapper (9.9.4, checksum-pinned). Each build runs `build-rust.sh` to compile `libmemo.so` for `arm64-v8a` and `x86_64` with 16 KB page alignment.

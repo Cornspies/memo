@@ -64,11 +64,9 @@
         {#if day === null}
           <span></span>
         {:else}
-          {@const count = counts.get(day) ?? 0}
+          {const count = $derived(counts.get(day) ?? 0)}
           <button
-            class="day level-{level(count)}"
-            class:today={day === today}
-            class:selected={filter.day === day}
+            class={["day", `level-${level(count)}`, { today: day === today, selected: filter.day === day }]}
             disabled={count === 0 && filter.day !== day}
             title={`${new Date(day).toLocaleDateString([], { dateStyle: "medium" })}: ${count} ${count === 1 ? "memo" : "memos"}`}
             onclick={() => pick(day)}>{new Date(day).getDate()}</button

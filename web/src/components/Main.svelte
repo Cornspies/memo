@@ -121,8 +121,8 @@
   }
 </script>
 
-<div class="layout" class:detail-open={detailOpen}>
-  <aside class="sidebar" class:open={menuOpen}>
+<div class={["layout", { "detail-open": detailOpen }]}>
+  <aside class={["sidebar", { open: menuOpen }]}>
     <div class="brand">
       <img src="/favicon.svg" alt="" width="24" height="24" />
       <span>memo</span>
@@ -130,20 +130,19 @@
     <button class="primary new" onclick={newMemo}>New memo</button>
     <nav>
       <button
-        class="ghost nav"
-        class:active={!filter.archived && !filter.tag && !filter.has.length && filter.day === null}
+        class={["ghost nav", { active: !filter.archived && !filter.tag && !filter.has.length && filter.day === null }]}
         onclick={() => show(false, null)}
       >
         Memos
       </button>
-      <button class="ghost nav" class:active={filter.archived} onclick={() => show(true, null)}>Archive</button>
+      <button class={["ghost nav", { active: filter.archived }]} onclick={() => show(true, null)}>Archive</button>
       <div class="heading">Calendar</div>
       <Calendar onpick={() => (menuOpen = false)} />
       {#if saved.length}
         <div class="heading">Saved</div>
         {#each saved as item (item.id)}
           <div class="saved">
-            <button class="ghost nav" class:active={isSaved(item)} onclick={() => pickSaved(item)}>
+            <button class={["ghost nav", { active: isSaved(item) }]} onclick={() => pickSaved(item)}>
               <span>{item.name}</span>
             </button>
             <button class="ghost small remove" aria-label={`Delete "${item.name}"`} onclick={() => removeSaved(item)}
@@ -155,7 +154,7 @@
       {#if tags.length}
         <div class="heading">Tags</div>
         {#each tags as { tag, count } (tag)}
-          <button class="ghost nav tag" class:active={filter.tag === tag} onclick={() => show(false, tag)}>
+          <button class={["ghost nav tag", { active: filter.tag === tag }]} onclick={() => show(false, tag)}>
             <span>#{tag}</span><span class="muted">{count}</span>
           </button>
         {/each}
@@ -163,7 +162,7 @@
     </nav>
     <div class="bottom">
       <SyncStatus />
-      <button class="ghost nav" class:active={route.settings} onclick={() => ((menuOpen = false), go("/settings"))}>
+      <button class={["ghost nav", { active: route.settings }]} onclick={() => ((menuOpen = false), go("/settings"))}>
         Settings
       </button>
     </div>
@@ -180,8 +179,10 @@
     </header>
     <div class="quick" role="group" aria-label="Quick filters">
       {#each QUICK_FILTERS as [has, name] (has)}
-        <button class="chip" class:on={filter.has.includes(has)} aria-pressed={filter.has.includes(has)} onclick={() => toggle(has)}
-          >{name}</button
+        <button
+          class={["chip", { on: filter.has.includes(has) }]}
+          aria-pressed={filter.has.includes(has)}
+          onclick={() => toggle(has)}>{name}</button
         >
       {/each}
     </div>

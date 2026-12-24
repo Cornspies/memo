@@ -376,7 +376,7 @@
         {:else if !memo.undecoded}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-          <p class="muted" class:editable-empty={writable} onclick={() => writable && startEdit(0)}>Empty memo.</p>
+          <p class={["muted", { "editable-empty": writable }]} onclick={() => writable && startEdit(0)}>Empty memo.</p>
         {/if}
       {/if}
       {#if memo.linked_from.length && !editing}

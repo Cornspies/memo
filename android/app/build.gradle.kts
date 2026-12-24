@@ -14,7 +14,7 @@ android {
         }
     }
     // Required for stripping; libmemo.so is built by build-rust.sh.
-    ndkVersion = "27.3.13750724"
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "memo.app"

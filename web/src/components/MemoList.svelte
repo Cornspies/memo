@@ -51,10 +51,10 @@
     {#each groups as group (group.label)}
       <h3 class="group">{group.label}</h3>
       {#each group.memos as memo (memo.id)}
-        {@const issue = problem(memo)}
-        <button class="item" class:selected={memo.id === selected} onclick={() => go(`/memo/${memo.id}`)}>
+        {const issue = $derived(problem(memo))}
+        <button class={["item", { selected: memo.id === selected }]} onclick={() => go(`/memo/${memo.id}`)}>
           <div class="top">
-            <span class="title" class:untitled={!memo.title}>{memo.title || "Untitled"}</span>
+            <span class={["title", { untitled: !memo.title }]}>{memo.title || "Untitled"}</span>
             <span class="date muted">{when(memo.updated_at)}</span>
           </div>
           {#if memo.preview}<div class="preview muted">{memo.preview}</div>{/if}

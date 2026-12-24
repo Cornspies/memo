@@ -137,7 +137,7 @@
         <button
           role="radio"
           aria-checked={appearance === value}
-          class:on={appearance === value}
+          class={{ on: appearance === value }}
           onclick={() => setTheme((appearance = value))}>{label}</button
         >
       {/each}

@@ -287,7 +287,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="markdown" class:editable={writable && !!onedit} bind:this={container} onclick={click} role="presentation">
+<div class={["markdown", { editable: writable && onedit }]} bind:this={container} onclick={click} role="presentation">
   <!-- Safe: memo_core::render escapes raw HTML and allows only safe links. -->
   {@html html}
 </div>

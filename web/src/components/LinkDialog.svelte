@@ -29,7 +29,7 @@
     {#each results as memo (memo.id)}
       <li>
         <button class="ghost" onclick={() => onpick(memo)}>
-          <span class:muted={!memo.title}>{memo.title || "Untitled"}</span>
+          <span class={{ muted: !memo.title }}>{memo.title || "Untitled"}</span>
           {#if memo.archived}<span class="badge">Archived</span>{/if}
         </button>
       </li>

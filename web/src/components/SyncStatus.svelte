@@ -19,8 +19,8 @@
   });
 </script>
 
-<div class="status small-text" class:error={app.sync.error} title={app.sync.error ?? ""}>
-  <span class="dot" class:busy={app.sync.syncing} class:pending={app.sync.unsynced}></span>
+<div class={["status small-text", { error: app.sync.error }]} title={app.sync.error ?? ""}>
+  <span class={["dot", { busy: app.sync.syncing, pending: app.sync.unsynced }]}></span>
   <span class="text">{text}</span>
   <button class="ghost small" disabled={app.sync.syncing} onclick={() => backend.sync()}>Sync</button>
 </div>
