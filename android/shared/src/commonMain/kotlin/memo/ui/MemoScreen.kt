@@ -102,6 +102,7 @@ private class Editor(val app: AppState, val id: String) {
         saveJob?.cancel()
         saveJob = app.scope.launch {
             delay(SAVE_DELAY)
+            saveJob = null // Or save() would cancel the job it runs in.
             save()
         }
     }
